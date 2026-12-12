@@ -1,0 +1,56 @@
+name: Car report
+description: Tell us how the theme works on your car (model, engine, what works and what doesn't).
+title: "Car: "
+labels: ["car report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! This is how the theme learns about other cars.
+        **This issue is public.** Do not post your VIN, your location, or photos that show where you are
+        (street, house numbers, number plates). Photos of the cluster alone are welcome.
+  - type: input
+    id: car
+    attributes:
+      label: Car
+      description: Series, model and year, e.g. "G05 X5 xDrive30d, 2020".
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      options: [Diesel, Petrol, Plug-in hybrid, Electric, Other]
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Head unit software (if you know it)
+      description: e.g. "030.016.002", if you know it.
+  - type: input
+    id: version
+    attributes:
+      label: Cluster Threeads version
+      description: Shown on the app's status screen (Version line).
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and map app
+      description: e.g. "iPhone, CarPlay, Waze" or "Android Auto, Google Maps".
+  - type: textarea
+    id: works
+    attributes:
+      label: What works
+      description: Map, turn card, lanes, speed, revs, temperatures, range, BC button (pressure, consumption), media card, warnings...
+  - type: textarea
+    id: broken
+    attributes:
+      label: What doesn't work or looks wrong
+  - type: dropdown
+    id: sharing
+    attributes:
+      label: Data sharing
+      options: ["On, with the sender tool installed", "On, without the sender tool", "Off"]

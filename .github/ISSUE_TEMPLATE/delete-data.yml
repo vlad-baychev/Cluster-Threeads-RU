@@ -1,0 +1,26 @@
+name: Delete my data
+description: Ask for everything your install sent to be deleted from the server.
+title: "Delete data: "
+labels: ["data deletion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        First turn **Settings → Data sharing** off in the app, otherwise new reports arrive after the deletion.
+        The id is on the app's status screen: **Data sharing: off   id 1a2b3c4d** (8 characters).
+        Do not post your VIN: the id is enough.
+  - type: input
+    id: id
+    attributes:
+      label: Install id
+      description: The 8 characters after "id" on the status screen.
+      placeholder: 1a2b3c4d
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before asking
+      options:
+        - label: I turned Data sharing off.
+          required: true

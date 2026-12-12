@@ -1,0 +1,40 @@
+name: Problem
+description: "Something is wrong: the build fails, the theme doesn't start, the cluster flickers..."
+labels: ["problem"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Do not post your VIN, your location, the head unit's IP address or keys, or photos
+        that show where you are. If you attach the app's log, check it first and remove what you don't want to share.
+  - type: input
+    id: car
+    attributes:
+      label: Car and engine
+      description: e.g. "G05 X5 xDrive30d, diesel".
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Cluster Threeads version
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you saw. For a failed build, the Store's error message.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Status screen
+      description: The lines on the app's screen (cluster-render, Map, Loop guard) when it happened.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: Lines from threeads_cluster.log (Store → Settings → Phone access shows the logs).
+      render: text
