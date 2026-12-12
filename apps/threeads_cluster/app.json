@@ -1,0 +1,563 @@
+{
+  "id": "threeads_cluster",
+  "title": "Приборка Threeads",
+  "description": "Приборная панель ID7 с настройкой размера и положения карты. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
+  "version": "0.22.17",
+  "vendor": "custom",
+  "loggingId": "OATC",
+  "iconGlyph": "MAP",
+  "mguHmi": [
+    "ID7"
+  ],
+  "autostart": true,
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "statusEngineSpeed2": "rs",
+      "statusEngineTemperature": "rs"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "_optional": "outside temperature (B6), read-only",
+      "ExteriorTemperature": "s"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.body.DoorsWindowsRoofMirrors": {
+      "_optional": "an open door on the warning row (not a Check Control message on this car), listen-only",
+      "CentralLockingSystemAndPanelStatus": "s"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "car state: without READY (engine off, driver out of the car) the map window closes, listen-only",
+      "VehicleCondition": "s"
+    },
+    "de.bmw.infotainment.navigation.guiding.Guidance": {
+      "_optional": "turn card: route state, BMW navigation turns, lanes, time remaining to the destination",
+      "_instances": "Main_Instance",
+      "guidanceState": "rs",
+      "guidingProvider": "rs",
+      "conclusiveDart": "rs",
+      "currentLaneGuiding": "rs",
+      "finalDestinationInfo": "rs"
+    },
+    "de.bmw.infotainment.resetlogic.ResetLogic": {
+      "_optional": "subscription as in 0.2.1 (black square test), values are not shown",
+      "averageConsumption": "rs",
+      "currentConsumption": "rs"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "average consumption (B4) and range (B5) from the on-board computer, read-only",
+      "statusBordcomputerAverage": "rs",
+      "statusRangeTankStatus": "rs"
+    },
+    "de.bmw.body.Light": {
+      "_optional": "the BC button on the stalk (operationColumnStalks, bit 64): the BC cards; listen-only (0.20.6: no read, a unit refused the app for it)",
+      "IndicatorSteeringColumn": "s"
+    },
+    "de.bmw.environmentalmodel.SignRecognitionFrontCamera": {
+      "_optional": "speed limit from road signs, read by the camera (B8), listen-only",
+      "_broadcasts": [
+        "TrafficSignRecognitionFrontCamera"
+      ]
+    },
+    "de.bmw.infotainment.vehicle.CDS2": {
+      "_optional": "instant consumption in the BC circle (B8): the injection counter, as in Live Data, read-only",
+      "statusInjectionVolume": "rs"
+    },
+    "de.bmw.infotainment.vehicle.TPMS": {
+      "_optional": "tyre pressure, in the BC button circle (B8), read-only",
+      "statusTyrePressure": "rs",
+      "statusTargetTyrePressure": "rs"
+    },
+    "de.bmw.infotainment.navigation.guiding.GuidanceEventList": {
+      "_optional": "turn card: the phone's turns (CarPlay, Android Auto)",
+      "_instances": "Main_Instance",
+      "_methods": [
+        "queryContent"
+      ]
+    },
+    "de.bmw.infotainment.navigation.projectedmodeguiding.ProjectedModeGuiding": {
+      "_optional": "turn card: the phone's lanes",
+      "_instances": "Main_Instance",
+      "currentLaneGuiding": "rs"
+    },
+    "de.bmw.infotainment.a4a.carplay.CarPlayManager": {
+      "_optional": "turn card: whether CarPlay is guiding; phone connected (entryButtonSetup)",
+      "_instances": "CarPlayManagerInst1",
+      "projectedGuidanceActive": "rs",
+      "entryButtonSetup": "rs"
+    },
+    "de.bmw.infotainment.sdi.aap.androidautoprojectedmanager.AndroidAutoProjectedManager": {
+      "_optional": "turn card: whether Android Auto is guiding; phone connected (entryButtonVisibility.main)",
+      "_instances": "AndroidAutoProjectedManagerInst1",
+      "projectedGuidanceActive": "rs",
+      "isVideoStreaming": "rs",
+      "entryButtonVisibility": "rs"
+    },
+    "de.bmw.infotainment.sdi.aap.androidautoprojectedmediaplayer.AndroidAutoProjectedMediaPlayer": {
+      "_optional": "the Android Auto cover (currentItemMetadata.albumArtPath), read-only",
+      "_instances": "*",
+      "currentItemMetadata": "rs"
+    },
+    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
+      "_optional": "now playing (the iDrive texts, progress), read-only",
+      "_instances": "*",
+      "mainMenuMetadata": "rs",
+      "playerMetadata": "rs",
+      "trackProgress": "rs"
+    },
+    "org.genivi.am.commandinterface.CommandControl": {
+      "_optional": "volume level (volumeChanged), listen-only",
+      "_instances": "*",
+      "_broadcasts": [
+        "volumeChanged"
+      ]
+    },
+    "de.bmw.infotainment.checkcontrol.CheckControlMaster": {
+      "_optional": "the car's warnings (Check Control) drawn on the theme, discreetly, read-only",
+      "basicList": "rs"
+    },
+    "de.bmw.infotainment.KombiInterface_2": {
+      "_optional": "name and colour of Check Control messages, read-only",
+      "ccList": "rs",
+      "newCCMessage": "rs"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_optional": "data sharing (only with consent): the VIN and the control units, read-only diagnostics (22 F1 90, 22 F1 50)",
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Cluster Threeads",
+      "buttons": [
+        [
+          "BTN_TOGGLE",
+          "Start theme"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ],
+        [
+          "BTN_MAP_POS",
+          "Map position"
+        ]
+      ]
+    },
+    {
+      "name": "MAP_POS",
+      "kind": "menu",
+      "title": "Map position",
+      "items": [
+        ["button", "BTN_MAP_LEFT", "Move left"],
+        ["button", "BTN_MAP_RIGHT", "Move right"],
+        ["button", "BTN_MAP_UP", "Move up"],
+        ["button", "BTN_MAP_DOWN", "Move down"],
+        ["button", "BTN_MAP_BOTTOM", "Align to bottom"],
+        ["button", "BTN_MAP_TOP", "Align to top"],
+        ["button", "BTN_MAP_RESET", "Reset position"],
+        ["button", "BTN_MAP_STEP", "Step"]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "autostart",
+      "label": "Start with the car",
+      "type": "choice",
+      "default": "on",
+      "markDefault": true,
+      "options": [
+        [
+          "on",
+          "On: the theme starts by itself"
+        ],
+        [
+          "off",
+          "Off: press Start theme"
+        ]
+      ]
+    },
+    {
+      "key": "mapwin",
+      "label": "Map window",
+      "type": "choice",
+      "default": "phone",
+      "markDefault": true,
+      "options": [
+        [
+          "phone",
+          "With a phone (CarPlay, or Android Auto guiding)"
+        ],
+        [
+          "phoneoff",
+          "With a phone, engine off too"
+        ],
+        [
+          "always",
+          "Always (when the car is ready)"
+        ]
+      ]
+    },
+    {
+      "key": "mapsize",
+      "label": "Map size",
+      "type": "choice",
+      "default": "balanced",
+      "markDefault": true,
+      "options": [
+        ["compact", "Compact (17% smaller)"],
+        ["balanced", "Medium (11% smaller)"],
+        ["classic", "Original size"]
+      ]
+    },
+    {
+      "key": "mapPosMedium",
+      "label": "Map position (medium)",
+      "type": "string",
+      "hidden": true,
+      "default": "0,80"
+    },
+    {
+      "key": "mapPosCompact",
+      "label": "Map position (compact)",
+      "type": "string",
+      "hidden": true,
+      "default": "0,120"
+    },
+    {
+      "key": "mapPosClassic",
+      "label": "Map position (original)",
+      "type": "string",
+      "hidden": true,
+      "default": "0,0"
+    },
+    {
+      "key": "card",
+      "label": "Turn card / ETA",
+      "type": "choice",
+      "default": "on",
+      "markDefault": true,
+      "options": [
+        [
+          "on",
+          "On"
+        ],
+        [
+          "noaa",
+          "Off with Android Auto (it draws its own)"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "signs",
+      "label": "Traffic signs",
+      "type": "choice",
+      "default": "on",
+      "markDefault": true,
+      "options": [
+        [
+          "on",
+          "Stop, give way, roundabout, no overtaking, crossing, works, bump, end of restrictions, no stopping, motorway: a few seconds"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "bc",
+      "label": "BC button",
+      "type": "choice",
+      "default": "on",
+      "markDefault": true,
+      "options": [
+        [
+          "on",
+          "Cycle: music, pressure, consumption, hidden"
+        ],
+        [
+          "off",
+          "Off (does not read the stalk or the pressure)"
+        ]
+      ]
+    },
+    {
+      "key": "hud",
+      "label": "HUD turn info",
+      "type": "choice",
+      "default": "off",
+      "markDefault": true,
+      "options": [
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "route",
+          "While a route runs"
+        ],
+        [
+          "near",
+          "Only turns under 1 km (and lanes)"
+        ]
+      ]
+    },
+    {
+      "key": "hudEta",
+      "label": "HUD: arrival time and time left",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "hudSize",
+      "label": "HUD size",
+      "type": "number",
+      "unit": "%",
+      "default": 150,
+      "steps": [
+        100,
+        110,
+        125,
+        140,
+        150
+      ]
+    },
+    {
+      "key": "hudX",
+      "label": "HUD: left / right",
+      "type": "number",
+      "unit": "px",
+      "default": 0,
+      "labels": {
+        "0": "Bottom right corner"
+      },
+      "steps": [
+        -240,
+        -200,
+        -160,
+        -120,
+        -80,
+        -40,
+        -20,
+        0,
+        20,
+        40
+      ]
+    },
+    {
+      "key": "hudY",
+      "label": "HUD: up / down",
+      "type": "number",
+      "unit": "px",
+      "default": 0,
+      "labels": {
+        "0": "Bottom right corner"
+      },
+      "steps": [
+        -120,
+        -80,
+        -40,
+        -20,
+        -10,
+        0,
+        10,
+        20
+      ]
+    },
+    {
+      "key": "hudPalette",
+      "label": "HUD colours",
+      "type": "choice",
+      "default": "colour",
+      "options": [
+        [
+          "colour",
+          "White"
+        ],
+        [
+          "amber",
+          "Amber (night)"
+        ]
+      ]
+    },
+    {
+      "key": "units",
+      "label": "Units",
+      "type": "choice",
+      "default": "metric",
+      "markDefault": true,
+      "options": [
+        [
+          "metric",
+          "Metric: km/h, km, °C, l/100 km, bar"
+        ],
+        [
+          "uk",
+          "UK: mph, miles, °C, mpg, psi"
+        ],
+        [
+          "us",
+          "US: mph, miles, °F, mpg, psi"
+        ]
+      ]
+    },
+    {
+      "key": "pressure",
+      "label": "Tyre pressure unit",
+      "type": "choice",
+      "default": "auto",
+      "markDefault": true,
+      "options": [
+        [
+          "auto",
+          "As the units above"
+        ],
+        [
+          "bar",
+          "bar"
+        ],
+        [
+          "psi",
+          "psi"
+        ],
+        [
+          "kpa",
+          "kPa"
+        ]
+      ]
+    },
+    {
+      "key": "tank",
+      "label": "Fuel tank size",
+      "type": "choice",
+      "default": "auto",
+      "markDefault": true,
+      "options": [
+        [
+          "auto",
+          "Automatic (by car model, else 80 l)"
+        ],
+        [
+          "80",
+          "80 l (X5 / X6 G05 / G06)"
+        ],
+        [
+          "40",
+          "40 l (330e G20)"
+        ],
+        [
+          "50",
+          "50 l"
+        ],
+        [
+          "59",
+          "59 l (3 Series G20)"
+        ],
+        [
+          "60",
+          "60 l"
+        ],
+        [
+          "65",
+          "65 l"
+        ],
+        [
+          "68",
+          "68 l"
+        ],
+        [
+          "69",
+          "69 l (X5 45e / 50e)"
+        ],
+        [
+          "74",
+          "74 l"
+        ],
+        [
+          "83",
+          "83 l"
+        ]
+      ]
+    },
+    {
+      "key": "lang",
+      "label": "Language / Limba",
+      "type": "choice",
+      "default": "ru",
+      "markDefault": true,
+      "options": [
+        [
+          "en",
+          "English"
+        ],
+        [
+          "ro",
+          "Romana"
+        ],
+        [
+          "th",
+          "Thai (cluster only)"
+        ],
+        [
+          "ru",
+          "Русский"
+        ]
+      ]
+    },
+    {
+      "key": "telemetry",
+      "label": "Data sharing",
+      "type": "choice",
+      "default": "ask",
+      "options": [
+        [
+          "ask",
+          "Ask me"
+        ],
+        [
+          "on",
+          "On: VIN, traffic signs, theme problems"
+        ],
+        [
+          "off",
+          "Off"
+        ]
+      ]
+    },
+    {
+      "key": "demo",
+      "label": "Demo data",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "auto",
+          "Auto (until the car sends data)"
+        ],
+        [
+          "on",
+          "On"
+        ]
+      ]
+    }
+  ],
+  "fixedLocale": "ru"
+}
