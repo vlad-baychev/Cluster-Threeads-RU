@@ -9,11 +9,12 @@ const S = require('../apps/threeads_cluster/shaders');
 const app = require('../apps/threeads_cluster/app.json');
 const controls = require('../apps/threeads_cluster/map_controls');
 const ru = require('../kit/runtime/locales/ru.json');
-const modes = ['balanced', 'compact', 'classic', 'native'];
+const modes = ['balanced', 'compact', 'classic', 'native', 'full'];
 const size = app.settings.find((s) => s.key === 'mapsize');
 assert.strictEqual(size.default, 'balanced');
 assert.deepStrictEqual(size.options.map((o) => o[0]).sort(), modes.slice().sort());
 assert.strictEqual(ru[size.options.find((o) => o[0] === 'native')[1]], 'Чёткий 1:1');
+assert.strictEqual(ru[size.options.find((o) => o[0] === 'full')[1]], 'Во всю высоту · шире');
 assert.strictEqual(new Set(modes.map(L.mapPositionKey)).size, modes.length);
 assert.strictEqual(L.mapPositionKey('native'), 'mapPosNative');
 for (const bad of [null, 'toString', '__proto__', 'unknown']) {
@@ -70,7 +71,12 @@ for (const mode of modes) {
             }
             assert.ok(Math.abs(car[0] - zero[0] - x) <= 1.6 && Math.abs(car[1] - zero[1] - y) <= 1.6,
                 'video centre follows position ' + x + ',' + y);
-            assert.ok(Math.abs(h.w / h.src_w / (h.h / h.src_h) - 1) < 0.006);
+            const ratio = mode === 'full' ? (1184 / 840) / (720 / 480) : 1;
+            assert.ok(Math.abs(h.w / h.src_w / (h.h / h.src_h) - ratio) < 0.006);
+            if (mode === 'full') {
+                assert.deepStrictEqual([h.x, h.w, h.src_w], [0, 1184, 840]);
+                if (!y) assert.deepStrictEqual([h.y, h.h, h.src_y, h.src_h], [0, 720, 0, 480]);
+            }
         }
     }
     console.log('ok ' + mode + ': every reachable position fits the source, panel and 4:2:0 sampling');
@@ -124,4 +130,30 @@ for (const mode of modes) {
     assert.strictEqual(shade(), 0);
     th.stop();
     console.log('ok ' + mode + ': live pan, stale host, missing video, speed, gear, reconnect and ETA shade');
+}
+
+{
+    const cr = new FakeCR();
+    const th = new Theme(cr, { mapSize: 'full', timers: false, now: clock, lang: 'ru' }).build();
+    th.setReady(true); th.setPhone(true); cr.serviceHost('panel'); cr.cutouts.clear();
+    assert.ok(th.open);
+    const h = cr.hosts.get('map').opts;
+    assert.deepStrictEqual([h.src_x, h.src_y, h.src_w, h.src_h], [72, 0, 840, 480]);
+    const cv = compose(cr, map, true), stock = compose(new FakeCR(), null, false);
+    for (const y of [0, 1, 16, 110, 239, 240, 460, 704, 719]) {
+        for (const x of [260, 360, 530, 710]) {
+            assert.deepStrictEqual(at(cv, x, y), at(map, 72 + Math.floor((x + 0.5) * 840 / 1184),
+                Math.floor((y + 0.5) * 480 / 720)));
+        }
+    }
+    assert.deepStrictEqual(at(cv, 1300, 690), at(stock, 1300, 690));
+    th.setMapPosition('40,0');
+    assert.ok(th.open);
+    assert.strictEqual(cr.hosts.get('map').opts.src_x, 44);
+    const health = { cp: 1, carplay: 1, cluster: 1, guidance: 0 };
+    const snapshot = require('../apps/threeads_cluster/nav_report').capture({}, th, health, true, true, false);
+    assert.deepStrictEqual([snapshot.size, snapshot.srcW, snapshot.srcH, snapshot.w, snapshot.h],
+        ['classic', 840, 480, 1184, 720]);
+    th.stop();
+    console.log('ok full: scanlines at both edges, stock gear, crop-only move and v1 diagnostics');
 }
