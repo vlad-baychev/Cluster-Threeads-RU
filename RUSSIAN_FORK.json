@@ -1,0 +1,8 @@
+{
+  "upstream": "adivro-hub/Cluster-threeads",
+  "commit": "20239e532bf801cf9c93698ba3a146ab2c523e30",
+  "translation": "ru",
+  "upstreamVersion": "0.22.14",
+  "appIdUnchanged": true,
+  "forkVersion": "0.22.17"
+}

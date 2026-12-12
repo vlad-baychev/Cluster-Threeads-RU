@@ -1,0 +1,40 @@
+# --- Secrets: the root key NEVER goes into the repo ---
+id_rsa*
+*.pem
+*.ppk
+*.key
+connect.txt
+fingerprints.txt
+metadata.json
+
+# Archives from the service shop (they contain the key and the coding backup)
+*.rar
+Folder nou*/
+*.ncd
+FA_*.xml
+SVT_*.xml
+
+# --- The BMW SDK (proprietary code, extracted from the unit) and everything that contains it ---
+oap-sdk/
+x_call*/
+x_call*.tgz
+*.tgz
+*.mgu
+dist/
+reference/
+
+# Output local
+preview/
+backups/
+logs/
+*.log
+node_modules/
+.DS_Store
+Thumbs.db
+
+# Kit caches
+__pycache__/
+*.pyc
+kit/tools/.font-cache/
+kit/renderd/build/
+
