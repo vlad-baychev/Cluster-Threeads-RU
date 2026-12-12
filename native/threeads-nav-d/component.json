@@ -1,0 +1,81 @@
+{
+  "id": "threeads-nav-d",
+  "kind": "tool",
+  "version": "0.1.0",
+  "license": "MIT",
+  "title": "Threeads RU — диагностика навигации",
+  "description": "Отправка технических статусов только на 15 минут после подтверждения в Threeads RU. Без VIN, адресов и карты. Нужен mgu-uplink.",
+  "requires": {
+    "mgu-deploy": "0.7.0",
+    "mgu-python": "1.0.2"
+  },
+  "uninstallable": true,
+  "internet": true,
+  "uids": "state/internet-uids",
+  "mguHmi": [
+    "ID7"
+  ],
+  "files": [
+    {
+      "path": "sender.js",
+      "from": "sender.js",
+      "mode": "0644"
+    },
+    {
+      "path": "post.js",
+      "from": "post.js",
+      "mode": "0644"
+    },
+    {
+      "path": "uid.js",
+      "from": "uid.js",
+      "mode": "0644"
+    },
+    {
+      "path": "endpoint.txt",
+      "from": "endpoint.txt",
+      "mode": "0644"
+    },
+    {
+      "path": "check.sh",
+      "from": "check.sh",
+      "mode": "0755"
+    },
+    {
+      "path": "LICENSE",
+      "from": "LICENSE",
+      "mode": "0644"
+    },
+    {
+      "path": "receipt.js",
+      "from": "receipt.js",
+      "mode": "0644"
+    },
+    {
+      "path": "nav_wire.js",
+      "from": "nav_wire.js",
+      "mode": "0644"
+    }
+  ],
+  "check": [
+    "check.sh"
+  ],
+  "units": [
+    {
+      "name": "threeads-nav-d.service",
+      "from": "systemd/threeads-nav-d.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "threeads-nav-d.service",
+      "target": "multi-user.target"
+    }
+  ],
+  "recmgr": [
+    "threeads-nav-d"
+  ],
+  "restart": [
+    "threeads-nav-d.service"
+  ]
+}
