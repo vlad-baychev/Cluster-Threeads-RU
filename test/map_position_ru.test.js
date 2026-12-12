@@ -1,0 +1,101 @@
+'use strict';
+// node test/map_position_ru.test.js
+const assert = require('assert');
+const L = require('../apps/threeads_cluster/layout');
+const { Theme } = require('../apps/threeads_cluster/theme');
+const { FakeCR } = require('../apps/threeads_cluster/fake_cr');
+const { compose, fakeMap } = require('../apps/threeads_cluster/preview');
+const S = require('../apps/threeads_cluster/shaders');
+const app = require('../apps/threeads_cluster/app.json');
+const modes = ['balanced', 'compact', 'classic'];
+const map = fakeMap();
+const at = (cv, x, y) => Array.from(cv.d.slice((y * cv.w + x) * 4, (y * cv.w + x) * 4 + 3));
+const marker = (h) => [h.x + (544 - h.src_x) * h.w / h.src_w, h.y + (240 - h.src_y) * h.h / h.src_h];
+const clock = () => Date.UTC(2026, 11, 12, 12, 0, 0);
+
+for (const mode of modes) {
+    const b = L.mapLimits(mode);
+    const get = (value) => L.hostOpts(L.mapLayout(mode, value));
+    const setting = app.settings.find((s) => s.key === L.mapPositionKey(mode));
+    assert.ok(setting.hidden);
+    assert.strictEqual(setting.default, '0,' + b.bottom);
+    const original = get('0,0'), zero = marker(original);
+    assert.strictEqual(original.y, 0);
+    assert.strictEqual(get().y + get().h, 720);
+    assert.strictEqual(get().y, b.bottom);
+    for (const bad of [false, null, '', '4,5,6', '80,', '-', '[1,2]', '0x10,2', {}, NaN]) {
+        assert.deepStrictEqual(get(bad), get());
+    }
+    assert.deepStrictEqual(L.mapPosition(mode, '-1000,1234'), { x: b.left, y: b.down });
+    for (const step of [4, 20, 40]) {
+        const move = (p, cmd) => L.moveMap(mode, p, cmd, step);
+        const p = move(move(setting.default, 'left'), 'up');
+        assert.strictEqual(p, -step + ',' + (b.bottom - step));
+        assert.strictEqual(move(move(p, 'right'), 'down'), setting.default);
+        assert.strictEqual(move(p, 'bottom'), -step + ',' + b.bottom);
+        assert.strictEqual(move(p, 'top'), -step + ',0');
+        assert.strictEqual(move(p, 'reset'), setting.default);
+    }
+    console.log('ok ' + mode + ': saved defaults, recovery, step sizes, top, bottom and reset');
+
+    for (let x = b.left; x <= b.right; x += 4) {
+        for (let y = b.up; y <= b.down; y += 4) {
+            const h = get(x + ',' + y);
+            for (const n of [h.x, h.y, h.w, h.h, h.src_x, h.src_y, h.src_w, h.src_h]) {
+                assert.ok(Number.isInteger(n) && n >= 0 && n % 2 === 0);
+            }
+            assert.ok(h.w >= 64 && h.h >= 32 && h.src_w >= 64 && h.src_h >= 32);
+            assert.ok(h.x + h.w <= L.B8.map.w && h.y + h.h <= L.PANEL.h);
+            assert.ok(h.src_x + h.src_w <= L.MAP_SRC.w && h.src_y + h.src_h <= L.MAP_SRC.h);
+            assert.strictEqual((h.edge_top || 0) + h.h + (h.edge_bottom || 0), 720);
+            assert.strictEqual(h.edge_top || 0, h.y);
+            const car = marker(h);
+            assert.ok(Math.abs(car[0] - zero[0] - x) <= 1.6 && Math.abs(car[1] - zero[1] - y) <= 1.6,
+                'video centre follows position ' + x + ',' + y);
+            assert.ok(Math.abs(h.w / h.src_w / (h.h / h.src_h) - 1) < 0.006);
+        }
+    }
+    console.log('ok ' + mode + ': every reachable position fits the source, panel and 4:2:0 sampling');
+
+    const cr = new FakeCR();
+    const th = new Theme(cr, { mapSize: mode, timers: false, now: clock, lang: 'ru' }).build();
+    th.setReady(true); th.setPhone(true); cr.serviceHost('panel');
+    const old = cr.hosts.get('map').opts;
+    const stock = compose(new FakeCR(), null, false);
+    const before = cr.msgs.length;
+    th.setMapPosition(setting.default);
+    assert.strictEqual(before, cr.msgs.length);
+    th.setMapPosition('0,-40');
+    assert.ok(!th.open);
+    th.setMapPosition(setting.default);
+    assert.ok(th.open, 'rapid undo without a new placement announcement');
+    th.setMapPosition('-40,-20');
+    const h = cr.hosts.get('map').opts;
+    assert.deepStrictEqual(h, get('-40,-20'));
+    assert.ok(!th.open);
+    const placed = (o) => cr.emit('host', 'map', Object.assign({}, o, { shown: 1, into: 'panel' }));
+    placed(old);
+    assert.ok(!th.open, 'delayed old placement must not open');
+    placed(h);
+    assert.ok(th.open, 'ownership did not change so no repeated hosting event');
+    assert.ok(cr.msgs.slice(before).every((m) => ['uniform', 'host'].indexOf(m.op) >= 0));
+    const cv = compose(cr, map, true), fallback = compose(cr, null, false);
+    assert.deepStrictEqual(at(cv, 300, 240), at(map, h.src_x + Math.floor(300.5 * h.src_w / h.w),
+        h.src_y + Math.floor(240.5 * h.src_h / h.h)));
+    assert.deepStrictEqual(at(fallback, 400, 690), [11, 15, 21]);
+    assert.deepStrictEqual(at(cv, 1300, 690), at(stock, 1300, 690));
+    assert.deepStrictEqual(at(cv, 1710, 368), at(fallback, 1710, 368));
+    cr.emit('disconnected');
+    th.setMapPosition('80,40');
+    placed(get('80,40'));
+    assert.ok(!th.open);
+    cr.serviceHost('panel');
+    assert.ok(th.open);
+    th.setTurn({ kind: 'turn', dir: 'RIGHT', dist: '300', unit: 'm', road: 'Лесная улица' }, { travelS: 840, distM: 6200 });
+    const shade = () => S.js.bg(cr.layers.get(th.refs.bg).uniforms)(355, 680)[3];
+    assert.ok(shade() > 0.6 && shade() < 0.7);
+    th.setTurn(null, null);
+    assert.strictEqual(shade(), 0);
+    th.stop();
+    console.log('ok ' + mode + ': live pan, stale host, missing video, speed, gear, reconnect and ETA shade');
+}
