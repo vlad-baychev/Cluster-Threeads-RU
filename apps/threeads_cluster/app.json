@@ -1,8 +1,8 @@
 {
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
-  "description": "Приборная панель ID7 с настройкой размера и положения карты. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.18",
+  "description": "Приборка ID7 с подсказками о манёврах и режимом карты 1:1. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
+  "version": "0.22.19",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -47,6 +47,7 @@
     "de.bmw.infotainment.KombiIF": {
       "_optional": "average consumption (B4) and range (B5) from the on-board computer, read-only",
       "statusBordcomputerAverage": "rs",
+      "statusConfigurationKombi5": "rs",
       "statusRangeTankStatus": "rs"
     },
     "de.bmw.body.Light": {
@@ -71,6 +72,7 @@
     "de.bmw.infotainment.navigation.guiding.GuidanceEventList": {
       "_optional": "turn card: the phone's turns (CarPlay, Android Auto)",
       "_instances": "Main_Instance",
+      "_broadcasts": ["viewsChanged"],
       "_methods": [
         "queryContent"
       ]
@@ -216,7 +218,8 @@
       "options": [
         ["compact", "Compact (17% smaller)"],
         ["balanced", "Medium (11% smaller)"],
-        ["classic", "Original size"]
+        ["classic", "Original size"],
+        ["native", "Sharp 1:1"]
       ]
     },
     {
@@ -241,6 +244,13 @@
       "default": "0,0"
     },
     {
+      "key": "mapPosNative",
+      "label": "Map position (native)",
+      "type": "string",
+      "hidden": true,
+      "default": "0,240"
+    },
+    {
       "key": "card",
       "label": "Turn card / ETA",
       "type": "choice",
@@ -259,6 +269,17 @@
           "off",
           "Off"
         ]
+      ]
+    },
+    {
+      "key": "turnPosition",
+      "label": "Turn card position",
+      "type": "choice",
+      "default": "upper",
+      "markDefault": true,
+      "options": [
+        ["upper", "Upper left turn"],
+        ["classic", "Original turn position"]
       ]
     },
     {

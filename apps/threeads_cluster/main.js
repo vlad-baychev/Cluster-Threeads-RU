@@ -128,6 +128,19 @@ function engine(ctx) {
         const phoneFor = (p) => settings.get('mapwin') === 'always' ? true : p;
         function phoneSync() { if (theme) theme.setPhone(phoneFor(st.phone)); }
         function cardSync() { const c = settings.get('card'); if (theme) theme.setCardOff(c === 'off' || (c === 'noaa' && st.aa)); }
+        function guidanceStatus(v, card) {
+            if (theme.cardOff) return 'Turn card disabled';
+            if (v.mismatch) return 'two phones: no arrow';
+            if (!directions.routing()) return 'no route';
+            if (!st.ready || !st.texts) return 'Waiting for text layers';
+            if (v.show) {
+                const source = v.show.src === 'cluster' ? tr('BMW cluster') : tr('Maneuver');
+                return source + (card && card.dist ? '  ' + card.dist : '');
+            }
+            if (st.viewBlocked) return 'Select Map view in BMW';
+            if (directions.queryFailed()) return 'No guidance response';
+            return 'No maneuver received';
+        }
         /** 0.22.10: Android Auto's fields in this unit's interface catalog, logged once per version (a warning, so the
          *  log reaches the telemetry when data sharing is on). Names only. */
         function aaFields() {
@@ -163,7 +176,7 @@ function engine(ctx) {
                 if (on === aaOn) return;
                 aaOn = on;
             } else if (src === 'androidauto' && name === 'projectedGuidanceActive') {
-                const on = v === true || v === 1 || v === 'true';
+                const on = nav.activeFlag(v);
                 log.info('Android Auto guiding: ' + JSON.stringify(v));
                 if (on === aaGuiding) return;
                 aaGuiding = on;
@@ -270,6 +283,7 @@ function engine(ctx) {
         // average consumption (B4) and range (B5): the on-board computer, read-only; re-read every 10 s (like Live Data). Raw value on screen
         let rawCons = '';
         Promise.resolve().then(() => ctx.signals.watch(KOMBI, '1', {
+            statusConfigurationKombi5: (v) => { st.viewBlocked = nav.viewBlocked(v); },
             statusBordcomputerAverage: (v) => {
                 const s = (() => { try { return JSON.stringify(v); } catch (e) { return String(v); } })();
                 if (!rawCons) log.info('average consumption: first raw ' + String(s).slice(0, 160));
@@ -562,7 +576,8 @@ function engine(ctx) {
                 cr = new ClusterRender(ctx.spec.id, SOCKET);
                 const mapSize = settings.get('mapsize');
                 theme = new Theme(cr, { log: log, units: settings.get('units') || 'metric', pressure: settings.get('pressure'),
-                    lang: lang(), car: carPic(), mapSize: mapSize, mapPosition: settings.get(L.mapPositionKey(mapSize)) }).build();
+                    lang: lang(), car: carPic(), mapSize: mapSize, mapPosition: settings.get(L.mapPositionKey(mapSize)),
+                    turnPosition: settings.get('turnPosition') }).build();
                 theme.setCons(st.consAvg);
                 theme.setRange(st.range == null ? null : st.range);
                 theme.setTank(st.tank);
@@ -611,8 +626,8 @@ function engine(ctx) {
                 if (n % 8 === 0) coverTick();
                 if (++n % 2) return;     // the card: twice per second
                 const v = directions.view('route');
-                const card = theme.setTurn(v.show, dest);
-                st.card = v.show ? nav.describe(v.show).replace(/ <\d+ chars>/, '') : v.mismatch ? 'two phones: no arrow' : directions.routing() ? 'route without turns (Waze?)' : 'no route';
+                const card = theme.setTurn(v.show, Date.now() - destAt <= HUD_ETA_STALE_MS ? dest : null);
+                st.card = guidanceStatus(v, card);
                 if (card && card.eta) st.card += ' | ' + tr('Arrival') + ' ' + card.eta + ', ' + card.left + (card.km ? ', ' + card.km : '');
             }, 250);
             log.info('theme started');
@@ -636,7 +651,7 @@ function engine(ctx) {
         if (ctx.onPanic) ctx.onPanic((on) => { hudPanic = on; if (on) { stopTheme(); if (hud) hud.hide(); } });
 
         // Recreate the host and mask together when the map rectangle changes.
-        const themeKey = () => [settings.get('units'), settings.get('pressure'), lang(), settings.get('mapsize')].join('|');
+        const themeKey = () => [settings.get('units'), settings.get('pressure'), lang(), settings.get('mapsize'), settings.get('turnPosition')].join('|');
         let lastKey = themeKey();
         settings.onChange((key) => {
             if (MapControls.isPositionKey(key)) {

@@ -4,6 +4,7 @@
  * (apps/redline/nav.js at 23ead63, with the subscription and query part of apps/redline/navlog.js).
  * HUD Widgets' "nav" widget (hud.js) draws what this file says to show; hud_nav.js draws the picture.
  *
+ * Threeads RU also reads the cluster's IC.RB.Main view when the regular query has no turn.
  * The data side: what BMW's guidance service says about the next turn and the lanes, decoded into one small object
  * the HUD draws. Read-only: subscriptions and one query method (GuidanceEventList.queryContent), never a write.
  *
@@ -221,6 +222,43 @@ function decodeEvents(reply) {
     return out;
 }
 
+/** The G05 catalogue describes ViewsUpdate.viewsContent as a map keyed by ViewID.
+ * Ignore other screens. An empty cluster update explicitly clears its old turn. */
+function clusterView(v) {
+    const update = isObj(v) && isObj(v.content) ? v.content : v;
+    const views = update && update.viewsContent, id = 'IC.RB.Main';
+    let view;
+    if (views instanceof Map) {
+        if (!views.has(id)) return undefined;
+        view = views.get(id);
+    } else if (Array.isArray(views)) {
+        const row = views.find((item) => Array.isArray(item) ? item[0] === id : isObj(item) && item.key === id);
+        if (!row) return undefined;
+        view = Array.isArray(row) ? row[1] : row.value;
+    } else {
+        if (!isObj(views) || !Object.prototype.hasOwnProperty.call(views, id)) return undefined;
+        view = views[id];
+    }
+    if (!isObj(view) || !Array.isArray(view.eventsInView)) return null;
+    // This is a fixed list of display slots. A blank first slot is never
+    // permission to promote the second manoeuvre to the current one.
+    const first = view.eventsInView[0];
+    const m = decodeEvent(isObj(first) && isObj(first.maneuver) ? first.maneuver : first);
+    return m && !m.unreliable && m.kind !== 'follow' ? m : null;
+}
+
+/** Some bindings deliver the active flag as a number or a string. */
+function activeFlag(value) {
+    return value === true || value === 1 || value === '1' || value === 'true';
+}
+
+/** Only BMW's explicit Off and Assisted Driving View settings indicate this restriction. */
+function viewBlocked(v) {
+    const type = v && v.statusNavigationDisplayType;
+    return type === 0 || type === 3 || type === 'ANZEIGE_RADIOBUTTON_AUS_AKTIV' ||
+        type === 'ANZEIGE_RADIOBUTTON_FAHRZEUGUMGEBUNG_AKTIV';
+}
+
 /** The kinds in a reply (the union keys), for the log. */
 function kindsOf(reply) {
     const v = isObj(reply) && Array.isArray(reply.viewContent) ? reply.viewContent[0] : null;
@@ -362,6 +400,7 @@ function mono() { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
 function Tracker() {
     const route = { state: null, provider: null, carplay: false, aa: false, since: null, sureSince: -Infinity, resetAt: -Infinity, sureSeen: false };
     let turn = null, turnAt = 0, dart = null, dartAt = 0, lanes = null, lanesAt = -Infinity, lastErr = null;
+    let cluster = null, clusterAt = -Infinity;
     // the last readable turn (giving way counts from it), the last reply of any kind, the current turn's identity
     let lastTurnAt = -Infinity, lastDataAt = -Infinity, turnKey = '';
     // given way for this route; when the directions were last asked for (coming back on after a pause restarts the count)
@@ -392,11 +431,24 @@ function Tracker() {
     };
     /** Showing needs a route: once CarPlay / Android Auto / BMW said for certain, that; else the provider will do. */
     const routing = () => (route.sureSeen ? routeSure(route) : routingOf(route));
-    const reset = (now) => { turn = null; dart = null; lanes = null; turnKey = ''; route.resetAt = now; };
+    const reset = (now) => {
+        turn = null; dart = null; cluster = null; lanes = null; lastErr = null;
+        turnKey = ''; route.resetAt = now;
+    };
     const self = {
         /** A field of one of the sources (navlog.js's names): guidance / phone / carplay / androidauto; 'available'. */
         field(src, name, v, now) {
             const was = routing(), wasSure = routeSure(route), oldProvider = route.provider;
+            const mismatch = phonesMismatch(route), oldGuide = guide();
+            if (src === 'cluster') {
+                if (name === 'available' && v === false) cluster = null;
+                if (name !== 'viewsChanged' || !was || mismatch) return;
+                const next = clusterView(v);
+                if (next === undefined) return;
+                cluster = next; clusterAt = now;
+                return;
+            }
+            if (name === 'projectedGuidanceActive') v = activeFlag(v);
             if (name === 'available') {
                 // a source gone: its route flags with it (the car may not send "not guiding" first)
                 if (v !== false) return;
@@ -419,7 +471,8 @@ function Tracker() {
             if (is && !was) route.since = now;
             // the route ended (or stopped being certain: the provider may stay CAR_PLAY after a cancel) or changed
             // hands: nothing old comes back, nor a reply asked for before it; giving way is over
-            if ((was && !is) || (wasSure && !routeSure(route)) || route.provider !== oldProvider) {
+            if ((was && !is) || (wasSure && !routeSure(route)) || route.provider !== oldProvider ||
+                (was && oldGuide !== guide()) || mismatch !== phonesMismatch(route)) {
                 reset(now);
                 // (sureSeen stays: a car that sends "guiding" flags always does, so the provider alone never counts again)
                 if (!is) { route.since = null; gaveWay = false; }
@@ -433,11 +486,12 @@ function Tracker() {
          * (a 900 ms query in flight) is dropped: it would put the old route's arrow back.
          */
         events(reply, now, askedAt) {
-            if (typeof askedAt === 'number' && askedAt <= route.resetAt) return { ok: false, error: 'from before the route changed', events: [], raw: 0, stale: true };
+            if (!routing() || phonesMismatch(route) || (typeof askedAt === 'number' && askedAt <= route.resetAt)) return { ok: false, error: 'from before the route changed', events: [], raw: 0, stale: true };
             const r = decodeEvents(reply);
             if (!r.ok) { lastErr = r.error; return r; }
             lastErr = null; lastDataAt = now;
             turn = r.events[0] ? Object.assign({}, r.events[0], { then: staleThen(r.uids) ? null : thenOf(r.events[0], r.events[1]) }) : null; turnAt = now;
+            if (turn) cluster = null;
             seen(turn, now);
             return r;
         },
@@ -450,6 +504,10 @@ function Tracker() {
             // guidance is active
             const dartOk = dart && (now - dartAt <= STALE_MS || route.state === 'ACTIVE' || route.state === 2);
             let m = turn && now - turnAt <= STALE_MS ? turn : dartOk ? dart : null;
+            if (!m && cluster && now - clusterAt <= STALE_MS) {
+                // Never combine a fallback event with lanes from the previous manoeuvre.
+                return Object.assign({}, cluster, { t: clusterAt, src: 'cluster', lanes: null });
+            }
             if (!m) return null;
             // lanes stay with their turn (the car may send them only when they change); rows: [], the route ending or
             // a new turn clear them
@@ -497,6 +555,8 @@ function Tracker() {
  * while a route runs.
  */
 const SOURCES = [
+    { name: 'cluster', iface: 'de.bmw.infotainment.navigation.guiding.GuidanceEventList', inst: 'Main_Instance',
+        fields: ['viewsChanged'] },
     { name: 'guidance', iface: 'de.bmw.infotainment.navigation.guiding.Guidance', inst: 'Main_Instance',
         fields: ['guidanceState', 'guidingProvider', 'conclusiveDart', 'currentLaneGuiding'] },
     // where CarPlay / Android Auto hand BMW their lanes (read only; the car's catalog has a getter and a notifier)
@@ -544,7 +604,9 @@ function probe(ctx, note, tap, opts) {
     if (!ctx.signals || !ctx.signals.watch) { note('no signals here'); return { stop() {} }; }
     SOURCES.forEach((S) => {
         const handlers = {};
-        S.fields.forEach((f) => { handlers[f] = (v) => tapped(S.name, f, v); });
+        S.fields.forEach((f) => { handlers[f] = (v) => {
+            if (!stopped && (S.name !== 'cluster' || want())) tapped(S.name, f, v);
+        }; });
         Promise.resolve().then(() => ctx.signals.watch(S.iface, S.inst, handlers, null)).then((res) => {
             if (stopped) { try { res.shutdown(); } catch (e) { /* gone */ } return; }
             subs.push(res);
@@ -615,7 +677,7 @@ function start(ctx, log, opts) {
                 } else if (name === 'error') T.failed(v);
                 return;
             }
-            if (opts && typeof opts.onField === 'function') opts.onField(src, name, v);
+            if (opts && typeof opts.onField === 'function' && src !== 'cluster') opts.onField(src, name, v);
             T.field(src, name, v, now);
         } catch (e) { note('error ' + e); }
     };
@@ -633,8 +695,9 @@ function start(ctx, log, opts) {
             } catch (e) { return { show: null, giveWay: false }; }
         },
         routing: () => T.routing(),
+        queryFailed: () => !!T.error(),
         stop() { P.stop(); },
     };
 }
 
-module.exports = { start, probe, mono, Tracker, decodeEvent, decodeEvents, decodeLanes, decodeDart, thenOf, staleThen, straightOn, metres, describe, routingOf, STALE_MS, GIVE_WAY_MS, THEN_M };
+module.exports = { start, probe, mono, Tracker, activeFlag, viewBlocked, decodeEvent, decodeEvents, decodeLanes, decodeDart, thenOf, staleThen, straightOn, metres, describe, routingOf, STALE_MS, GIVE_WAY_MS, THEN_M };

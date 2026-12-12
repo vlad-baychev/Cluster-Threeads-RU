@@ -3,7 +3,7 @@
 const L = require('./layout');
 const RU = require('./ru');
 const STEPS = [20, 4, 40];
-const SIZES = ['balanced', 'compact', 'classic'];
+const SIZES = ['balanced', 'compact', 'classic', 'native'];
 
 function isPositionKey(key) {
     return SIZES.some((size) => L.mapPositionKey(size) === key);

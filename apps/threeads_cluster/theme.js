@@ -75,7 +75,7 @@ class Theme extends EventEmitter {
         T.setLang(this.lang);
         this.tr = (s) => T.thai(I.tr(this.lang, s));   // 0.21.0: Thai marks placed (turn.thai)
         this.mapSize = o.mapSize;
-        this.v = U.labels(L.mapLayout(this.mapSize, o.mapPosition), this.u);
+        this.v = U.labels(L.mapLayout(this.mapSize, o.mapPosition, o.turnPosition), this.u);
         this.mapHost = L.hostOpts(this.v);
         this.C = L.turnCard(this.v);
         this.art = o.art || require('./art');
@@ -127,7 +127,7 @@ class Theme extends EventEmitter {
         // Preserve the full stock mode/gear area, including its corners.
         const f = v.free;
         cr.uniform(bg, 'u_hole2', [f.x, f.y, f.w, f.h]);
-        cr.uniform(bg, 'u_opt', [0, 0, 0, L.MAP_RIGHT]);
+        this._mapOptions(bg, false);
         // Extra protection on renderers with functioning panel cutouts.
         cr.cutout('panel', { x: f.x, y: f.y, w: f.w, h: f.h }, 2);
         this.refs.bg = bg;
@@ -1129,7 +1129,7 @@ class Theme extends EventEmitter {
         const tl = card ? ['eta', 'left', 'km'].map((k) => card[k]).filter(Boolean).join('   ') : '';
         if (!!sh.etaShade !== !!tl) {
             sh.etaShade = !!tl;
-            this.cr.uniform(this.refs.bg, 'u_opt', [0, 0, tl ? 1 : 0, L.MAP_RIGHT]);
+            this._mapOptions(this.refs.bg, !!tl);
         }
         sh.visible = vis;
         [r.arrow, r.trip].concat(Object.keys(r.texts).map((k) => r.texts[k])).forEach((ref) => this._vis(ref, vis));
@@ -1180,6 +1180,14 @@ class Theme extends EventEmitter {
         });
     }
 
+    // A native-sized feed can end before the fixed diagonal, especially after panning.
+    _mapOptions(bg, eta) {
+        const right = Math.min(L.MAP_RIGHT, this.mapHost.x + this.mapHost.w);
+        if (right === this.fadeRight && eta === this.etaShade) return;
+        this.fadeRight = right; this.etaShade = eta;
+        this.cr.uniform(bg, 'u_opt', [0, 0, eta ? 1 : 0, right]);
+    }
+
     /** Move only the video. The service keeps ownership on a placement change
      * and may not repeat 'hosting' until that ownership actually changes. */
     setMapPosition(value) {
@@ -1187,6 +1195,7 @@ class Theme extends EventEmitter {
         if (p.x === next.x && p.y === next.y) return;
         this.v.mapPosition = next;
         this.mapHost = L.hostOpts(this.v);
+        this._mapOptions(this.refs.bg, !!this.etaShade);
         this.tick();
         if (!this.cr.host('panel', this.mapHost)) { this.placement = null; this.tick(); }
     }

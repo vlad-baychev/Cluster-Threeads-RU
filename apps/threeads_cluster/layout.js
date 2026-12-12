@@ -71,10 +71,11 @@ const B8 = {
     // the M edge: x at y 0, angle from vertical ("/"), stripe width; at y 672 it reaches x ~1160 (0.6.5)
     slant: { x: 1378, deg: 18, band: 11 },
     // the turn card (TURN_CARD), top left of the map; the arrival-time row aligned with the arrow (trip.x, Figma 30:2)
-    turn: { x: 28, y: 270, w: 460, h: 112 },
+    // Keep the entire arrow below the curved hood and the street left of the camera.
+    turn: { x: 144, y: 136, w: 460, h: 112 },
     trip: { x: 78 },
     // 0.8.15: a shade under the turn card, only while the card is shown
-    shade: { x: 0, y: 145, w: 660, h: 460, a: 0.7, withCard: true },
+    shade: { x: 20, y: 8, w: 700, h: 460, a: 0.83, withCard: true },
     // the BMW strip left free (mode and P); 0.7.4: x 1190-1450, y 660-720 (a smaller one brings the square back)
     free: { x: 1190, y: 660, w: 260, h: 60 },
     // bottom row on the right: "2.2   611 km   52%   7.4 l", right-aligned with the speed; range yellow below 100 km,
@@ -160,9 +161,13 @@ const MAP_SIZES = {
     compact: { w: 1360, h: 600, key: 'mapPosCompact' },
     balanced: { w: 1392, h: 640, key: 'mapPosMedium' },
     classic: { w: 1420, h: 720, key: 'mapPosClassic' },
+    // At 1:1 the preset is the full source. Panning clips the same number
+    // of pixels on both sides of the transfer, keeping the scale exactly 1.
+    native: { w: MAP_SRC.w, h: MAP_SRC.h, key: 'mapPosNative' },
 };
 function mapPreset(size) {
-    return size === 'compact' || size === 'classic' ? MAP_SIZES[size] : MAP_SIZES.balanced;
+    return typeof size === 'string' && Object.prototype.hasOwnProperty.call(MAP_SIZES, size)
+        ? MAP_SIZES[size] : MAP_SIZES.balanced;
 }
 function mapPositionKey(size) { return mapPreset(size).key; }
 function mapLimits(size) {
@@ -193,10 +198,15 @@ function moveMap(size, value, command, step) {
     const next = mapPosition(size, p.x + ',' + p.y);
     return next.x + ',' + next.y;
 }
-function mapLayout(size, position) {
+function mapLayout(size, position, turnPosition) {
     const rect = mapPreset(size);
     const m = size === 'classic' ? B8.map : Object.assign({}, B8.map, { w: rect.w, h: rect.h, biasX: 1 });
-    return Object.assign({}, B8, { map: m, mapPosition: mapPosition(size, position) });
+    const layout = Object.assign({}, B8, { map: m, mapPosition: mapPosition(size, position) });
+    if (turnPosition === 'classic') {
+        layout.turn = Object.assign({}, B8.turn, { x: 28, y: 270 });
+        layout.shade = Object.assign({}, B8.shade, { x: 0, y: 145, w: 660, a: 0.7 });
+    }
+    return layout;
 }
 
 /** The turn card, with the layout's arrival-time row position (trip.x). */
