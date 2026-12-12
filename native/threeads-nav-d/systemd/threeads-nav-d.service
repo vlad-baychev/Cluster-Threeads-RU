@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=threeads-nav-d: temporary navigation status reports
+RequiresMountsFor=/var/opt
+After=local-fs.target
+
+[Service]
+User=root
+ExecStartPre=-/bin/sh -c 'mkdir -p /var/opt/threeads-nav-d/state && chmod 0755 /var/opt/threeads-nav-d && chmod 0700 /var/opt/threeads-nav-d/state'
+ExecStart=/usr/bin/node /var/opt/threeads-nav-d/current/sender.js
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=5
+Nice=10
+LimitCORE=1
+
+[Install]
+WantedBy=multi-user.target
