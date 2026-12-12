@@ -1,0 +1,71 @@
+{
+  "id": "threeads-telemetry-d",
+  "kind": "tool",
+  "version": "0.1.2",
+  "license": "MIT",
+  "title": "Cluster Threeads data sharing",
+  "description": "Sends what the Cluster Threeads app collected after you said yes on its screen (the VIN and control units, traffic signs relative to the car, theme problems; no location, no media, no contacts) to the developer's server, then deletes it from the head unit. With Data sharing off in the app there is nothing to send. Runs its requests as its own internet uid, never root.",
+  "requires": {
+    "mgu-deploy": "0.7.0",
+    "mgu-python": "1.0.2"
+  },
+  "uninstallable": true,
+  "internet": true,
+  "uids": "state/internet-uids",
+  "mguHmi": [
+    "ID7"
+  ],
+  "files": [
+    {
+      "path": "sender.js",
+      "from": "sender.js",
+      "mode": "0644"
+    },
+    {
+      "path": "post.js",
+      "from": "post.js",
+      "mode": "0644"
+    },
+    {
+      "path": "uid.js",
+      "from": "uid.js",
+      "mode": "0644"
+    },
+    {
+      "path": "endpoint.txt",
+      "from": "endpoint.txt",
+      "mode": "0644"
+    },
+    {
+      "path": "check.sh",
+      "from": "check.sh",
+      "mode": "0755"
+    },
+    {
+      "path": "LICENSE",
+      "from": "LICENSE",
+      "mode": "0644"
+    }
+  ],
+  "check": [
+    "check.sh"
+  ],
+  "units": [
+    {
+      "name": "threeads-telemetry-d.service",
+      "from": "systemd/threeads-telemetry-d.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "threeads-telemetry-d.service",
+      "target": "multi-user.target"
+    }
+  ],
+  "recmgr": [
+    "threeads-telemetry-d"
+  ],
+  "restart": [
+    "threeads-telemetry-d.service"
+  ]
+}
