@@ -7,7 +7,18 @@ const { FakeCR } = require('../apps/threeads_cluster/fake_cr');
 const { compose, fakeMap } = require('../apps/threeads_cluster/preview');
 const S = require('../apps/threeads_cluster/shaders');
 const app = require('../apps/threeads_cluster/app.json');
-const modes = ['balanced', 'compact', 'classic'];
+const controls = require('../apps/threeads_cluster/map_controls');
+const ru = require('../kit/runtime/locales/ru.json');
+const modes = ['balanced', 'compact', 'classic', 'native'];
+const size = app.settings.find((s) => s.key === 'mapsize');
+assert.strictEqual(size.default, 'balanced');
+assert.deepStrictEqual(size.options.map((o) => o[0]).sort(), modes.slice().sort());
+assert.strictEqual(ru[size.options.find((o) => o[0] === 'native')[1]], 'Чёткий 1:1');
+assert.strictEqual(new Set(modes.map(L.mapPositionKey)).size, modes.length);
+assert.strictEqual(L.mapPositionKey('native'), 'mapPosNative');
+for (const bad of [null, 'toString', '__proto__', 'unknown']) {
+    assert.deepStrictEqual(L.mapLayout(bad), L.mapLayout('balanced'));
+}
 const map = fakeMap();
 const at = (cv, x, y) => Array.from(cv.d.slice((y * cv.w + x) * 4, (y * cv.w + x) * 4 + 3));
 const marker = (h) => [h.x + (544 - h.src_x) * h.w / h.src_w, h.y + (240 - h.src_y) * h.h / h.src_h];
@@ -18,6 +29,7 @@ for (const mode of modes) {
     const get = (value) => L.hostOpts(L.mapLayout(mode, value));
     const setting = app.settings.find((s) => s.key === L.mapPositionKey(mode));
     assert.ok(setting.hidden);
+    assert.ok(controls.isPositionKey(setting.key));
     assert.strictEqual(setting.default, '0,' + b.bottom);
     const original = get('0,0'), zero = marker(original);
     assert.strictEqual(original.y, 0);
@@ -50,6 +62,13 @@ for (const mode of modes) {
             assert.strictEqual((h.edge_top || 0) + h.h + (h.edge_bottom || 0), 720);
             assert.strictEqual(h.edge_top || 0, h.y);
             const car = marker(h);
+            if (mode === 'native') {
+                assert.strictEqual(h.w, h.src_w);
+                assert.strictEqual(h.h, h.src_h);
+                assert.strictEqual(h.w % 4, 0, 'WOC rounds hosted widths down to a multiple of four');
+                assert.strictEqual(h.x - h.src_x, x);
+                assert.strictEqual(h.y - h.src_y, y);
+            }
             assert.ok(Math.abs(car[0] - zero[0] - x) <= 1.6 && Math.abs(car[1] - zero[1] - y) <= 1.6,
                 'video centre follows position ' + x + ',' + y);
             assert.ok(Math.abs(h.w / h.src_w / (h.h / h.src_h) - 1) < 0.006);

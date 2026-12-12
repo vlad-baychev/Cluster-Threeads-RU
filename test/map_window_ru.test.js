@@ -18,7 +18,7 @@ function assertWindow(th, expected) {
     assert.strictEqual(th.cr.layers.get(th.refs.bg).uniforms.u_shape[3], Number(expected));
 }
 
-for (const mode of ['classic', 'balanced', 'compact']) {
+for (const mode of ['classic', 'balanced', 'compact', 'native']) {
     const cr = new FakeCR();
     const th = new Theme(cr, { mapSize: mode, now: clock, timers: false, lang: 'ru' }).build();
     const h = cr.hosts.get('map').opts;
@@ -50,7 +50,8 @@ for (const mode of ['classic', 'balanced', 'compact']) {
         }
         assert.deepStrictEqual(at(cv, 1220, 130), [11, 15, 21], 'no stock gauges beyond the video');
     }
-    for (let x = 20; x <= 1000; x += 37) {
+    const clearRight = Math.min(1000, h.x + h.w - th.v.map.vig);
+    for (let x = 20; x <= clearRight; x += 37) {
         for (let y = h.y + 16; y < h.y + h.h - 16; y += 17) {
             assert.deepStrictEqual(at(idle, x, y), [11, 15, 21], mode + ': stock behind missing video');
             const sx = h.src_x + Math.floor((x + 0.5) * h.src_w / h.w);
@@ -70,11 +71,22 @@ for (const mode of ['classic', 'balanced', 'compact']) {
     assert.ok(h.src_x + h.src_w <= L.MAP_SRC.w && h.src_y + h.src_h <= L.MAP_SRC.h);
     for (const dim of [h.w, h.h, h.src_x, h.src_y, h.src_w, h.src_h]) assert.strictEqual(dim % 2, 0);
     const car = (L.MAP_SRC.w / 2 - h.src_x) * h.w / h.src_w;
-    assert.ok(car < L.CAMERA[0] && Math.abs(car - L.slantX(th.v, h.h / 2) / 2) < 40);
+    assert.ok(car < L.CAMERA[0]);
+    if (mode === 'native') {
+        assert.deepStrictEqual([h.x, h.y, h.w, h.h], [0, 240, 1088, 480]);
+        assert.deepStrictEqual([h.src_x, h.src_y, h.src_w, h.src_h], [0, 0, 1088, 480]);
+        assert.strictEqual(car, h.w / 2);
+        assert.strictEqual(h.edge_top, 240);
+        assert.strictEqual(h.edge_bottom, 0);
+        // Adjacent source pixels remain adjacent, without sampling a stretched frame.
+        const start = ((h.y + 200) * visible.w + 20) * 4;
+        const source = (200 * map.w + 20) * 4;
+        assert.deepStrictEqual(visible.d.subarray(start, start + 900 * 4), map.d.subarray(source, source + 900 * 4));
+    } else assert.ok(Math.abs(car - L.slantX(th.v, h.h / 2) / 2) < 40);
     if (mode !== 'classic') {
         assert.ok(Math.abs(h.w * h.src_h / h.h - h.src_w) <= 1, 'right crop rounded to the closest even source column');
         assert.ok(h.h < L.TURN_CARD.trip.y && h.src_w > L.hostOpts(L.B8).src_w);
-        assert.strictEqual(h.w, L.MAP_RIGHT);
+        assert.strictEqual(h.w, mode === 'native' ? L.MAP_SRC.w : L.MAP_RIGHT);
     } else assert.deepStrictEqual(h, L.hostOpts(L.B8));
     if (mode === 'compact') assert.strictEqual(h.src_x, 0);
     console.log('ok ' + mode + ': uncovered fallback, active map, cutout, scale, camera and ETA');

@@ -781,8 +781,8 @@ test('0.8.15: shadow centered on the turn card, only when the card is shown', ()
     th.setTurn(null, null);
     assert.strictEqual(o().visible, false);
     const R = L.B8.turn, cx = sd.x + sd.w / 2, cy = sd.y + sd.h / 2;
-    assert.ok(Math.abs(cx - 274) < 70 && cx < R.x + R.w, 'shadow center on the card (content x ~78-470), not right of it');
-    assert.ok(Math.abs(cy - 375) < 20, 'vertically on the card (y ~285-465)');
+    assert.ok(Math.abs(cx - (R.x + R.w / 2)) < 70, 'shadow centered horizontally on the card');
+    assert.ok(Math.abs(cy - (R.y + L.TURN_CARD.strip.y * 0.8)) < 20, 'shadow centered between the turn and lanes');
 });
 test('0.8.17: without CarPlay the window stays closed and the text appears', () => {
     const cr = new FakeCR(), th = new Theme(cr, { now: () => 0 }).build();
