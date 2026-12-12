@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Приборка ID7 с диагностикой навигации на 15 минут. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.21",
+  "version": "0.22.22",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -236,7 +236,8 @@
         ["compact", "Compact (17% smaller)"],
         ["balanced", "Medium (11% smaller)"],
         ["classic", "Original size"],
-        ["native", "Sharp 1:1"]
+        ["native", "Sharp 1:1"],
+        ["full", "Full height (wide)"]
       ]
     },
     {
@@ -266,6 +267,13 @@
       "type": "string",
       "hidden": true,
       "default": "0,240"
+    },
+    {
+      "key": "mapPosFull",
+      "label": "Map position (full height)",
+      "type": "string",
+      "hidden": true,
+      "default": "0,0"
     },
     {
       "key": "card",

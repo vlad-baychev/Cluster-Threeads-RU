@@ -164,6 +164,10 @@ const MAP_SIZES = {
     // At 1:1 the preset is the full source. Panning clips the same number
     // of pixels on both sides of the transfer, keeping the scale exactly 1.
     native: { w: MAP_SRC.w, h: MAP_SRC.h, key: 'mapPosNative' },
+    // Keep the entire height of the feed and 52 more columns than classic.
+    // The asymmetric crop keeps the car near its balanced-mode position.
+    full: { w: MAP_RIGHT, h: PANEL.h, key: 'mapPosFull',
+        crop: { src_x: 72, src_y: 0, src_w: 840, src_h: MAP_SRC.h } },
 };
 function mapPreset(size) {
     return typeof size === 'string' && Object.prototype.hasOwnProperty.call(MAP_SIZES, size)
@@ -172,7 +176,7 @@ function mapPreset(size) {
 function mapPositionKey(size) { return mapPreset(size).key; }
 function mapLimits(size) {
     const bottom = PANEL.h - mapPreset(size).h;
-    return { left: -160, right: 120, up: -100, down: bottom + 100, bottom: bottom };
+    return { left: -160, right: size === 'full' ? 100 : 120, up: -100, down: bottom + 100, bottom: bottom };
 }
 /** Validate saved coordinates, including when restoring settings from an older app. */
 function mapPosition(size, value) {
@@ -201,6 +205,7 @@ function moveMap(size, value, command, step) {
 function mapLayout(size, position, turnPosition) {
     const rect = mapPreset(size);
     const m = size === 'classic' ? B8.map : Object.assign({}, B8.map, { w: rect.w, h: rect.h, biasX: 1 });
+    if (rect.crop) m.crop = rect.crop;
     const layout = Object.assign({}, B8, { map: m, mapPosition: mapPosition(size, position) });
     if (turnPosition === 'classic') {
         layout.turn = Object.assign({}, B8.turn, { x: 28, y: 270 });
@@ -380,9 +385,12 @@ function panAxis(start, span, pixels, source, delta, limit) {
 
 /** The actual video rectangle is independent of the fixed, fully backed map window. */
 function hostOpts(v, shown) {
-    const m = v.map, c = srcCrop(m.w, m.h, m.biasY, m.biasX);
+    const m = v.map, c = m.crop || srcCrop(m.w, m.h, m.biasY, m.biasX);
     const p = v.mapPosition || { x: 0, y: 0 };
-    const x = panAxis(m.x, m.w, c.src_w, c.src_x, p.x, MAP_RIGHT);
+    // Pan inside the spare source columns, keeping the visible width fixed.
+    const x = m.crop ? { start: m.x, length: m.w, count: c.src_w,
+        src: Math.max(0, Math.min(MAP_SRC.w - c.src_w, c.src_x - even(p.x * c.src_w / m.w))) }
+        : panAxis(m.x, m.w, c.src_w, c.src_x, p.x, MAP_RIGHT);
     const y = panAxis(m.y, m.h, c.src_h, c.src_y, p.y, PANEL.h);
     // Leave unused rows on the opaque backing. Extending a single video row
     // turns labels, traffic and the route into long vertical streaks.
