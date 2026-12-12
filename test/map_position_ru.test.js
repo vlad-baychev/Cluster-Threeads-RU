@@ -59,8 +59,7 @@ for (const mode of modes) {
             assert.ok(h.w >= 64 && h.h >= 32 && h.src_w >= 64 && h.src_h >= 32);
             assert.ok(h.x + h.w <= L.B8.free.x - 2 && h.y + h.h <= L.PANEL.h);
             assert.ok(h.src_x + h.src_w <= L.MAP_SRC.w && h.src_y + h.src_h <= L.MAP_SRC.h);
-            assert.strictEqual((h.edge_top || 0) + h.h + (h.edge_bottom || 0), 720);
-            assert.strictEqual(h.edge_top || 0, h.y);
+            assert.ok(!Object.keys(h).some((k) => k.indexOf('edge_') === 0));
             const car = marker(h);
             if (mode === 'native') {
                 assert.strictEqual(h.w, h.src_w);
@@ -91,6 +90,8 @@ for (const mode of modes) {
     th.setMapPosition('-40,-20');
     const h = cr.hosts.get('map').opts;
     assert.deepStrictEqual(h, get('-40,-20'));
+    const gaps = () => cr.layers.get(th.refs.bg).uniforms.u_gap;
+    assert.deepStrictEqual(gaps(), [0, b.bottom + 20]);
     assert.ok(!th.open);
     const placed = (o) => cr.emit('host', 'map', Object.assign({}, o, { shown: 1, into: 'panel' }));
     placed(old);
@@ -99,6 +100,7 @@ for (const mode of modes) {
     assert.ok(th.open, 'ownership did not change so no repeated hosting event');
     assert.ok(cr.msgs.slice(before).every((m) => ['uniform', 'host'].indexOf(m.op) >= 0));
     const cv = compose(cr, map, true), fallback = compose(cr, null, false);
+    assert.deepStrictEqual(at(cv, 360, 713), [11, 15, 21]);
     assert.deepStrictEqual(at(cv, 300, 240), at(map, h.src_x + Math.floor(300.5 * h.src_w / h.w),
         h.src_y + Math.floor(240.5 * h.src_h / h.h)));
     assert.deepStrictEqual(at(fallback, 400, 690), [11, 15, 21]);
@@ -110,6 +112,11 @@ for (const mode of modes) {
     assert.ok(!th.open);
     cr.serviceHost('panel');
     assert.ok(th.open);
+    assert.deepStrictEqual(gaps(), [40, Math.max(0, b.bottom - 40)]);
+    // Measure the ETA shade over real video, away from the lower gap.
+    th.setMapPosition(setting.default);
+    cr.serviceHost('panel');
+    assert.deepStrictEqual(gaps(), [b.bottom, 0]);
     th.setTurn({ kind: 'turn', dir: 'RIGHT', dist: '300', unit: 'm', road: 'Лесная улица' }, { travelS: 840, distM: 6200 });
     const shade = () => S.js.bg(cr.layers.get(th.refs.bg).uniforms)(355, 680)[3];
     assert.ok(shade() > 0.6 && shade() < 0.7);

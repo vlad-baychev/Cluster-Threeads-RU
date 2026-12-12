@@ -76,8 +76,13 @@ for (const mode of ['classic', 'balanced', 'compact', 'native']) {
         assert.deepStrictEqual([h.x, h.y, h.w, h.h], [0, 240, 1088, 480]);
         assert.deepStrictEqual([h.src_x, h.src_y, h.src_w, h.src_h], [0, 0, 1088, 480]);
         assert.strictEqual(car, h.w / 2);
-        assert.strictEqual(h.edge_top, 240);
-        assert.strictEqual(h.edge_bottom, 0);
+        assert.deepStrictEqual(cr.layers.get(th.refs.bg).uniforms.u_gap, [240, 0]);
+        assert.strictEqual(h.edge_top, undefined);
+        for (let y = 0; y < 240; y += 7) {
+            for (let x = 8; x < 950; x += 17) {
+                assert.deepStrictEqual(at(visible, x, y), [11, 15, 21]);
+            }
+        }
         // Adjacent source pixels remain adjacent, without sampling a stretched frame.
         const start = ((h.y + 200) * visible.w + 20) * 4;
         const source = (200 * map.w + 20) * 4;
