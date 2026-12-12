@@ -1,0 +1,4 @@
+{
+  "_": "The car picture on the cluster (0.19.0): one image per BMW type code (VIN characters 4-7). <code>.png: the car facing left, transparent or black background. scripts/car.py writes apps/threeads_cluster/car_img.js (committed).",
+  "JU81": { "model": "X5  xDrive30d", "ground": 1.0 }
+}
