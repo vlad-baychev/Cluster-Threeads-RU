@@ -105,7 +105,7 @@ class Theme extends EventEmitter {
         // A normal (non-exclusive) anchor would put the map *under* this image.
         // At the minimum stack position the anchor leaves the theme, HUD and alerts above it.
         const backing = cr.image({ target: 'panel', klass: 'ambient', z: -1000, exclusive: true,
-            x: m.x, y: m.y, w: m.w, h: m.h, iw: 4, ih: 4, fps: 1 });
+            x: m.x, y: m.y, w: L.MAP_RIGHT - m.x, h: m.h, iw: 4, ih: 4, fps: 1 });
         this.refs.backing = backing;
         cr.pixels(backing, null, Buffer.alloc(64, Buffer.from([11, 15, 21, 255])));
         const atlas = this.art.digitAtlas();
@@ -117,18 +117,18 @@ class Theme extends EventEmitter {
         const bg = cr.effect({ target: 'panel', klass: 'content', z: 0, x: 0, y: 0, w: L.PANEL.w, h: L.PANEL.h, fs: S.BG_FS });
         cr.uniform(bg, 'u_size', [L.PANEL.w, L.PANEL.h]);
         cr.uniform(bg, 'u_rect', [m.x, m.y, m.w, m.h]);
-        // the shader's options for the earlier layouts stay off (BG_FS is the one tried in the car: unchanged):
+        // The shader's options for the earlier layouts stay off.
         // u_hole / u_holer = a round window onto the BMW trip computer, u_rev = rpm on the M edge, u_opt = black outline
         cr.uniform(bg, 'u_hole', [0, 0, 0, 0]);
         cr.uniform(bg, 'u_holer', [0]);
         // slanted map edge with the M stripes; black to its right
         cr.uniform(bg, 'u_slant', L.slantU(v));
         cr.uniform(bg, 'u_rev', [0, 0, 0, 0]);
-        // the `free` zone of the BMW strip stays clear (transparent background; the cutout below removes the map)
+        // Preserve the full stock mode/gear area, including its corners.
         const f = v.free;
         cr.uniform(bg, 'u_hole2', [f.x, f.y, f.w, f.h]);
-        cr.uniform(bg, 'u_opt', [0, 0, 0, 0]);
-        // the BMW strip (mode, P) shows through all panel layers (hosted map included): PROTOCOL.md "Cut-outs"
+        cr.uniform(bg, 'u_opt', [0, 0, 0, L.MAP_RIGHT]);
+        // Extra protection on renderers with functioning panel cutouts.
         cr.cutout('panel', { x: f.x, y: f.y, w: f.w, h: f.h }, 2);
         this.refs.bg = bg;
         this._shape();
@@ -244,29 +244,40 @@ class Theme extends EventEmitter {
     _buildBottom() {
         const fr = this._fonts();
         if (!fr) return;
-        const K = this.v.info, h = this.fonts.small.px(K.em);
-        const mk = (color) => this.cr.text({ target: 'panel', klass: 'overlay', z: 2, x: K.right - 700, y: K.y, w: 700, h: h,
+        const K = this.v.info, f = this.fonts.small, left = this.v.free.x + this.v.free.w + 4;
+        // A three-digit mpg value takes more room than litres. Use the actual
+        // rounded text-layer height when measuring both the font and its gaps.
+        const h = f.px(this.u.cons === 'mpg' ? K.em - 2 : K.em);
+        const mk = (color) => this.cr.text({ target: 'panel', klass: 'overlay', z: 2, x: left, y: K.y, w: K.right - left, h: h,
             font: fr.small, size: h, color: color || K.color, align: 'right', max: 48, text: '', visible: false });
         // 0.8.14: what comes before the range, the range and what follows it in their own layers (right-aligned, side by
         // side); the range in three layers (white, yellow, red), only the matching one is visible (no color change on a layer)
         this.refs.info = { text: mk(), mid: [mk(), mk(K.rangeWarn.yellow), mk(K.rangeWarn.red)], post: mk() };
-        this.bot = { range: null, rpm: null, cons: null, tank: null, text: '', parts: null, warn: null };
+        this.bot = { range: null, rpm: null, cons: null, tank: null, text: '', parts: null, warn: null,
+            left: left, em: h * f.size / f.line };
     }
 
     /** 0.8.14: the bottom row in three pieces (pre, range, post), right-aligned at K.right. */
     _bottomSplit(p, warn) {
         const r = this.refs.info, b = this.bot, K = this.v.info, f = this.fonts.small;
-        const old = b.parts || { pre: '', mid: '', post: '', warn: 0 }, wd = (s) => (s ? f.width(s, K.em) : 0);
+        const old = b.parts || { pre: '', mid: '', post: '', warn: 0 }, wd = (s) => (s ? f.width(s, b.em) : 0);
+        if (wd(p.pre + p.preSep + p.mid + p.postSep + p.post) > K.right - b.left) {
+            // Tighten gaps for long readings, without losing values or range colour.
+            p.preSep = p.preSep && ' ';
+            p.postSep = p.postSep && ' ';
+            p.pre = p.pre.replace(/  +/g, ' ');
+            p.post = p.post.replace(/  +/g, ' ');
+        }
         const midR = K.right - wd(p.post) - wd(p.postSep), preR = midR - wd(p.mid) - wd(p.preSep);
         const set = (ref, t, was, right, key) => {
             if ((t !== '') !== (was !== '')) this.cr.set(ref, { visible: t !== '' });
             if (t && t !== was) this.cr.setText(ref, t);
-            const x = Math.round(right) - 700;
-            if (t && b[key] !== x) { b[key] = x; this.cr.set(ref, { x: x }); }
+            const width = Math.max(1, Math.round(right) - b.left);
+            if (t && b[key] !== width) { b[key] = width; this.cr.set(ref, { w: width }); }
         };
-        set(r.text, p.pre, old.pre, p.mid ? preR : K.right, 'xPre');
-        r.mid.forEach((ref, i) => set(ref, i === warn ? p.mid : '', i === old.warn ? old.mid : '', midR, 'xMid' + i));
-        set(r.post, p.post, old.post, K.right, 'xPost');
+        set(r.text, p.pre, old.pre, p.mid ? preR : K.right, 'wPre');
+        r.mid.forEach((ref, i) => set(ref, i === warn ? p.mid : '', i === old.warn ? old.mid : '', midR, 'wMid' + i));
+        set(r.post, p.post, old.post, K.right, 'wPost');
         b.parts = { pre: p.pre, mid: p.mid, post: p.post, warn: warn };
     }
 
@@ -1118,7 +1129,7 @@ class Theme extends EventEmitter {
         const tl = card ? ['eta', 'left', 'km'].map((k) => card[k]).filter(Boolean).join('   ') : '';
         if (!!sh.etaShade !== !!tl) {
             sh.etaShade = !!tl;
-            this.cr.uniform(this.refs.bg, 'u_opt', [0, 0, tl ? 1 : 0, 0]);
+            this.cr.uniform(this.refs.bg, 'u_opt', [0, 0, tl ? 1 : 0, L.MAP_RIGHT]);
         }
         sh.visible = vis;
         [r.arrow, r.trip].concat(Object.keys(r.texts).map((k) => r.texts[k])).forEach((ref) => this._vis(ref, vis));

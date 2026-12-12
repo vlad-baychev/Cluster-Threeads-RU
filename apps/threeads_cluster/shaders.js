@@ -49,6 +49,10 @@ float rr(vec2 p, vec4 r, float rad) {
 void main() {
     vec2 p = v_uv * u_size;
     if (p.y >= u_shape.z) { gl_FragColor = vec4(0.0); return; }
+    if (p.x >= u_hole2.x && p.x < u_hole2.x + u_hole2.z &&
+        p.y >= u_hole2.y && p.y < u_hole2.y + u_hole2.w) {
+        gl_FragColor = vec4(0.0); return;
+    }
     float d = rr(p, u_rect, u_shape.x);
     float inside = clamp(0.5 - d, 0.0, 1.0);
     float noL = step(u_rect.x, 0.5) * max(step(0.5, u_slant.w), u_opt.y);
@@ -58,6 +62,12 @@ void main() {
     float vig = max(0.85 * (1.0 - smoothstep(0.0, u_shape.y, ex)), 0.7 * hasB * (1.0 - smoothstep(0.0, u_shape.y * 0.8, ey)));
     vec3 col = mix(vec3(0.0), vec3(0.043, 0.059, 0.082), inside * (1.0 - u_shape.w));
     float a = mix(1.0, mix(1.0, vig, u_shape.w), inside);
+    // Blend the cropped video into the theme background before the M stripes.
+    if (u_opt.w > 0.0) {
+        float fade = smoothstep(u_opt.w - u_shape.y, u_opt.w, p.x) * u_shape.w;
+        col = mix(col, vec3(0.043, 0.059, 0.082), fade);
+        a = max(a, fade);
+    }
     // Contrast for the fixed ETA above a light map, only while the row has text.
     a = max(a, u_opt.z * 0.62 * smoothstep(603.0, 667.0, p.y) * (1.0 - smoothstep(620.0, 790.0, p.x)));
     float onB = step(2.5, min(min(p.x, p.y), min(u_size.x - p.x, u_size.y - p.y)));
@@ -104,8 +114,6 @@ void main() {
             a = max(a, on);
         }
     }
-    // u_hole2 (B8, free zone): transparent hole through everything, including the slanted edge (BMW strip shows through)
-    if (u_hole2.z > 0.0) a *= clamp(rr(p, u_hole2, 8.0) + 0.5, 0.0, 1.0);
     gl_FragColor = vec4(col, a);
 }`;
 
@@ -116,7 +124,7 @@ void main() {
  * y = where the red zone starts, z = 1 value known, w = line thickness (px; 0 = none).
  * With u_slant on, the panel's left edge has no vignette; a map reaching the bottom (u_rect down to 720) has none there either.
  * The thin outline is not drawn on the panel edges.
- * u_opt: x = 1 black map outline, y = 1 no vignette at the panel's left edge, z = 1 shade under ETA. */
+ * u_opt: x = 1 black map outline, y = 1 no vignette at the panel's left edge, z = 1 shade under ETA, w = video right edge. */
 
 /* ---------- chip with bar (B variants) ----------
  * u_size  : box size (px)
@@ -351,6 +359,7 @@ function bg(u) {
     }
     return (px, py) => {
         if (py >= S[2]) return [0, 0, 0, 0];
+        if (px >= H2[0] && px < H2[0] + H2[2] && py >= H2[1] && py < H2[1] + H2[3]) return [0, 0, 0, 0];
         const d = rr(px, py, R[0] + R[2] / 2, R[1] + R[3] / 2, R[2] / 2, R[3] / 2, S[0]);
         const inside = clamp(0.5 - d, 0, 1);
         const noL = R[0] <= 0.5 && (K[3] > 0.5 || OP[1] > 0.5);
@@ -359,6 +368,11 @@ function bg(u) {
         const vig = Math.max(0.85 * (1 - smooth(0, S[1], ex)), 0.7 * hasB * (1 - smooth(0, S[1] * 0.8, ey)));
         let col = mix3([0, 0, 0], [0.043, 0.059, 0.082], inside * (1 - S[3]));
         let a = mix(1, mix(1, vig, S[3]), inside);
+        if (OP[3] > 0) {
+            const fade = smooth(OP[3] - S[1], OP[3], px) * S[3];
+            col = mix3(col, [0.043, 0.059, 0.082], fade);
+            a = Math.max(a, fade);
+        }
         a = Math.max(a, (OP[2] || 0) * 0.62 * smooth(603, 667, py) * (1 - smooth(620, 790, px)));
         const onB = Math.min(px, py, Z[0] - px, Z[1] - py) < 2.5 ? 0 : 1;
         const edge = (1 - smooth(0.75, 1.75, Math.abs(d))) * onB;
@@ -395,7 +409,6 @@ function bg(u) {
                 a = Math.max(a, on);
             }
         }
-        if (H2[2] > 0) a *= clamp(rr(px, py, H2[0] + H2[2] / 2, H2[1] + H2[3] / 2, H2[2] / 2, H2[3] / 2, 8) + 0.5, 0, 1);
         return [col[0], col[1], col[2], a];
     };
 }

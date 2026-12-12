@@ -350,8 +350,8 @@ class ClusterRender extends EventEmitter {
             this.ready = true;
             this.backoff = 0;
             /* after the layers, which went at connect */
-            if (this.hostLayers) this.layerHosts.forEach((h) => this._sendLayerHost(h.msg));
             if (this.cuts) this.cutouts.forEach((m) => this._send(m));
+            if (this.hostLayers) this.layerHosts.forEach((h) => this._sendLayerHost(h.msg));
             if (this.canvases || this.texts) this._replay(true);
             this._pump();
             this.emit('ready');

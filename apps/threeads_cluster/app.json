@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Приборная панель ID7 с настройкой размера и положения карты. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.17",
+  "version": "0.22.18",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",

@@ -150,6 +150,10 @@ const TURN_CARD = {
         then: { text: { em: 27, w: 56, y: 18 }, arrow: { dx: 58, y: 10, w: 46, h: 46 }, gap: { dx: 110, em: 27, w: 84, y: 18 } } },
 };
 
+// Keep the full video left of the stock window even without cutouts.
+// Align down to 16 px (1184), giving an exact 4:3 scale in the default view.
+const MAP_RIGHT = Math.floor((B8.free.x - 2) / 16) * 16;
+
 // Offsets are measured in panel pixels from the top-aligned 0.22.16 positions.
 // The car intro and the mask do not move. Only the phone's video is panned.
 const MAP_SIZES = {
@@ -368,7 +372,7 @@ function panAxis(start, span, pixels, source, delta, limit) {
 function hostOpts(v, shown) {
     const m = v.map, c = srcCrop(m.w, m.h, m.biasY, m.biasX);
     const p = v.mapPosition || { x: 0, y: 0 };
-    const x = panAxis(m.x, m.w, c.src_w, c.src_x, p.x, B8.map.w);
+    const x = panAxis(m.x, m.w, c.src_w, c.src_x, p.x, MAP_RIGHT);
     const y = panAxis(m.y, m.h, c.src_h, c.src_y, p.y, PANEL.h);
     const h = { target: 'map', x: x.start, y: y.start, w: x.length, h: y.length,
         src_x: x.src, src_y: y.src, src_w: x.count, src_h: y.count, shown: shown !== false };
@@ -492,4 +496,4 @@ function signTypesOf(v) {
     return list.map((s) => String((s && s.type) || '?'));
 }
 
-module.exports = { B8, mapLayout, mapPositionKey, mapLimits, mapPosition, moveMap, TURN_CARD, signsBrief, limitOf, signTypesOf, TANK_L, TANKS, tankSize, tankOf, FUEL_K, FuelFlow, instCons, fmtInst, avgSpeedOf, tyresOf, tyreState, tyreStates, outsideOf, oilOf, fmtTemp, oilBar, rangeOf, slantU, slantX, CAMERA, turnCard, stripY, bcAvgOf, fmtCons, bottomText, bottomParts, rangeWarn, PANEL, MAP_SRC, STRIP_Y, BELT, HOOD, MIN_HOST, hoodY, srcCrop, hostOpts, fmtSpeed, fmtRpm };
+module.exports = { B8, MAP_RIGHT, mapLayout, mapPositionKey, mapLimits, mapPosition, moveMap, TURN_CARD, signsBrief, limitOf, signTypesOf, TANK_L, TANKS, tankSize, tankOf, FUEL_K, FuelFlow, instCons, fmtInst, avgSpeedOf, tyresOf, tyreState, tyreStates, outsideOf, oilOf, fmtTemp, oilBar, rangeOf, slantU, slantX, CAMERA, turnCard, stripY, bcAvgOf, fmtCons, bottomText, bottomParts, rangeWarn, PANEL, MAP_SRC, STRIP_Y, BELT, HOOD, MIN_HOST, hoodY, srcCrop, hostOpts, fmtSpeed, fmtRpm };
