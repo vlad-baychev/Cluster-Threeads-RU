@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=threeads-telemetry-d: sends the Cluster Threeads reports the driver agreed to share
+RequiresMountsFor=/var/opt
+After=local-fs.target
+
+[Service]
+# root: reads and deletes the app's outbox; every request runs in a child as the service's internet uid (uid.js)
+User=root
+ExecStartPre=-/bin/sh -c 'mkdir -p /var/opt/threeads-telemetry-d/state && chmod 0755 /var/opt/threeads-telemetry-d && chmod 0700 /var/opt/threeads-telemetry-d/state'
+ExecStart=/usr/bin/node /var/opt/threeads-telemetry-d/current/sender.js
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=5
+Nice=10
+LimitCORE=1
+
+[Install]
+WantedBy=multi-user.target
