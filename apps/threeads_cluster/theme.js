@@ -99,7 +99,7 @@ class Theme extends EventEmitter {
     }
 
     build() {
-        // Cover the union of every video position and both extended edges. The
+        // Cover the union of every video position, including unused rows. The
         // anchor and mask stay still while the phone image moves under them.
         const cr = this.cr, v = this.v, m = L.B8.map;
         // A normal (non-exclusive) anchor would put the map *under* this image.
@@ -1182,7 +1182,12 @@ class Theme extends EventEmitter {
 
     // A native-sized feed can end before the fixed diagonal, especially after panning.
     _mapOptions(bg, eta) {
-        const right = Math.min(L.MAP_RIGHT, this.mapHost.x + this.mapHost.w);
+        const m = this.mapHost, right = Math.min(L.MAP_RIGHT, m.x + m.w);
+        const top = m.y, bottom = L.PANEL.h - m.y - m.h;
+        if (top !== this.fadeTop || bottom !== this.fadeBottom) {
+            this.fadeTop = top; this.fadeBottom = bottom;
+            this.cr.uniform(bg, 'u_gap', [top, bottom]);
+        }
         if (right === this.fadeRight && eta === this.etaShade) return;
         this.fadeRight = right; this.etaShade = eta;
         this.cr.uniform(bg, 'u_opt', [0, 0, eta ? 1 : 0, right]);

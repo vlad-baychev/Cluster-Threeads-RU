@@ -25,6 +25,7 @@ varying vec2 v_uv;
  * u_holer : BMW window corner radius
  */
 // The divider crosses x > 1024. Keep subpixel precision there whenever the GPU supports it.
+// Strip indentation only on the wire to stay within the 4096-byte shader limit.
 const BG_FS = `#version 100
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -41,6 +42,7 @@ uniform vec4 u_slant;
 uniform vec4 u_rev;
 uniform vec4 u_hole2;
 uniform vec4 u_opt;
+uniform vec2 u_gap;
 float rr(vec2 p, vec4 r, float rad) {
     vec2 c = r.xy + r.zw * 0.5;
     vec2 q = abs(p - c) - (r.zw * 0.5 - vec2(rad));
@@ -68,6 +70,12 @@ void main() {
         col = mix(col, vec3(0.043, 0.059, 0.082), fade);
         a = max(a, fade);
     }
+    // Feather only the 16 rows next to a real gap. Never stretch a row of the map.
+    vec2 inset = vec2(p.y, u_size.y - p.y) - u_gap;
+    vec2 blend = step(vec2(0.5), u_gap) * (1.0 - smoothstep(vec2(0.0), vec2(16.0), inset));
+    float seam = max(blend.x, blend.y) * u_shape.w;
+    a = max(a, seam);
+    col = mix(col, vec3(0.043, 0.059, 0.082), seam / max(a, 0.0001));
     // Contrast for the fixed ETA above a light map, only while the row has text.
     a = max(a, u_opt.z * 0.62 * smoothstep(603.0, 667.0, p.y) * (1.0 - smoothstep(620.0, 790.0, p.x)));
     float onB = step(2.5, min(min(p.x, p.y), min(u_size.x - p.x, u_size.y - p.y)));
@@ -115,7 +123,7 @@ void main() {
         }
     }
     gl_FragColor = vec4(col, a);
-}`;
+}`.replace(/^ +/gm, '');
 
 /* u_slant (B5): the map's slanted edge: x = x of the line at y 0, y = dx/dy (signed tangent of the angle from vertical),
  * z = width of one M stripe (px, perpendicular; 0 = no stripes), w = 1 on. Right of the line: opaque black;
@@ -124,7 +132,8 @@ void main() {
  * y = where the red zone starts, z = 1 value known, w = line thickness (px; 0 = none).
  * With u_slant on, the panel's left edge has no vignette; a map reaching the bottom (u_rect down to 720) has none there either.
  * The thin outline is not drawn on the panel edges.
- * u_opt: x = 1 black map outline, y = 1 no vignette at the panel's left edge, z = 1 shade under ETA, w = video right edge. */
+ * u_opt: x = 1 black map outline, y = 1 no vignette at the panel's left edge, z = 1 shade under ETA, w = video right edge.
+ * u_gap: distances from the top and bottom of the panel to the video. */
 
 /* ---------- chip with bar (B variants) ----------
  * u_size  : box size (px)
@@ -347,6 +356,7 @@ function rr(px, py, cx, cy, hw, hh, rad) {
 const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 
 function bg(u) {
+    const gap = u.u_gap || [0, 0];
     const R = u.u_rect, S = u.u_shape, H = u.u_hole || [0, 0, 0, 0], HR = u.u_holer ? u.u_holer[0] : 0, K = u.u_slant || [0, 0, 0, 0], RV = u.u_rev || [0, 0, 0, 0], H2 = u.u_hole2 || [0, 0, 0, 0], OP = u.u_opt || [0, 0, 0, 0];
     const M3 = [[0.16, 0.62, 0.86], [0.14, 0.22, 0.56], [0.89, 0.15, 0.11]];
     // Project the unit pixel onto the normal. Its coverage is linear in the middle and
@@ -372,6 +382,12 @@ function bg(u) {
             const fade = smooth(OP[3] - S[1], OP[3], px) * S[3];
             col = mix3(col, [0.043, 0.059, 0.082], fade);
             a = Math.max(a, fade);
+        }
+        const seam = Math.max(gap[0] ? 1 - smooth(0, 16, py - gap[0]) : 0,
+            gap[1] ? 1 - smooth(0, 16, Z[1] - py - gap[1]) : 0) * S[3];
+        if (seam > 0) {
+            a = Math.max(a, seam);
+            col = mix3(col, [0.043, 0.059, 0.082], seam / Math.max(a, 0.0001));
         }
         a = Math.max(a, (OP[2] || 0) * 0.62 * smooth(603, 667, py) * (1 - smooth(620, 790, px)));
         const onB = Math.min(px, py, Z[0] - px, Z[1] - py) < 2.5 ? 0 : 1;

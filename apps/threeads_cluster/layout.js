@@ -384,12 +384,10 @@ function hostOpts(v, shown) {
     const p = v.mapPosition || { x: 0, y: 0 };
     const x = panAxis(m.x, m.w, c.src_w, c.src_x, p.x, MAP_RIGHT);
     const y = panAxis(m.y, m.h, c.src_h, c.src_y, p.y, PANEL.h);
-    const h = { target: 'map', x: x.start, y: y.start, w: x.length, h: y.length,
+    // Leave unused rows on the opaque backing. Extending a single video row
+    // turns labels, traffic and the route into long vertical streaks.
+    return { target: 'map', x: x.start, y: y.start, w: x.length, h: y.length,
         src_x: x.src, src_y: y.src, src_w: x.count, src_h: y.count, shown: shown !== false };
-    const bottom = PANEL.h - h.y - h.h;
-    if (h.y || bottom) Object.assign(h, { edge_top: h.y, edge_bottom: bottom,
-        edge_fade: 16, edge_dim: 180, edge_blur: 14 });
-    return h;
 }
 
 /** Outside temperature (EnvironmentalInformation . ExteriorTemperature . temperatureExterior: raw / 2 - 40,
