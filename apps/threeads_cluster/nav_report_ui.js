@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: MIT
+'use strict';
+// A temporary navigation report has its own consent, independent of Data sharing.
+const ACTIONS = ['LOCAL', 'SEND', 'STOP', 'RESULT'];
+const TITLE = 'Диагностика навигации';
+const PRIVACY = 'Только статусы и счётчики. Без VIN, адресов и координат.';
+const DURATION = '15 мин';
+
+function heading(s) {
+    if (!s.running) return s.code ? 'Сеанс завершён' : 'Диагностика выключена';
+    const sec = Math.max(0, Math.ceil(s.remaining));
+    return (s.remote ? 'С отправкой' : 'Только в машине') + '   ' + Math.floor(sec / 60) + ':' + ('0' + sec % 60).slice(-2);
+}
+
+function reportSheet(session, version) {
+    // The kit is bundled under ./kit by the Store. Only load it on the GPU path.
+    return require('./kit/qrlog').qrLogSheet({
+        plain: true, text: () => session.text(), app: 'Threeads NAV', version: version,
+        title: 'Отчёт о навигации',
+        help: ['На стоянке отсканируйте код камерой телефона.', 'QR-код содержит только текст отчёта.'],
+    });
+}
+
+function panel(ctx, session, read, run, cancel) {
+    let focus = read().running ? 3 : 0;
+    function select(i) {
+        if (i === -1) return 'close';
+        const s = read();
+        if (!s.enabled[i]) return;
+        focus = i;
+        if (i === 3) {
+            cancel();
+            ctx.sheet(reportSheet(session, ctx.spec.version));
+            return;
+        }
+        run(i);
+        // A second press of the rotary knob must never start sharing.
+        focus = read().running ? 3 : 0;
+    }
+    return {
+        title: TITLE,
+        top() { return focus === -1; },
+        back() { if (!read().pending) return 'close'; cancel(); focus = 0; },
+        move(d) {
+            const enabled = read().enabled;
+            const step = d < 0 ? -1 : 1;
+            for (let n = 0; n < Math.abs(d); n++) {
+                let i = focus + step;
+                while (i >= 0 && i < ACTIONS.length && !enabled[i]) i += step;
+                if (i < -1 || i >= ACTIONS.length) break;
+                focus = i;
+            }
+        },
+        press() { return select(focus); },
+        draw(r, t) {
+            const s = read(), targets = [];
+            r.clear(t.bg);
+            function line(text, y, size, color, bold) {
+                if (!text) return;
+                const opts = { literal: true, font: bold ? 'bold' : 'label' };
+                if (r.textWidth) {
+                    const width = r.textWidth(text, size, opts);
+                    if (width > 1470) size = Math.floor(size * 1470 / width);
+                }
+                r.text(text, 56, y, size, color, opts);
+            }
+            line(TITLE, 94, 37, t.text, true);
+            line(s.pending ? 'Разрешить отправку отчётов на 15 минут?' : s.title, 162, 34, t.text, true);
+            line(s.pending ? PRIVACY : s.reason, 213, 29, t.text);
+            line(s.pending ? 'Остановить отправку можно в любой момент.' : s.info, 256, 25, t.dim);
+            line(s.destination, 308, 26, s.pending ? t.text : t.dim, s.pending);
+            line(s.pending ? 'Для подтверждения ещё раз выберите отправку.' : s.delivery || PRIVACY, 351, 25, t.dim);
+            function button(i, label, x, y, w, h) {
+                const enabled = i === -1 || s.enabled[i], on = focus === i;
+                r.roundRect(x, y, w, h, 16, !enabled ? '#111923' : on ? '#095e96' : '#1a283a');
+                if (on) r.strokeRoundRect(x, y, w, h, 16, 3, '#88d1ff');
+                r.text(label, x + w / 2, y + h / 2 + 9, 25, enabled ? '#ffffff' : '#85909f',
+                    { align: 'center', font: 'bold', literal: true });
+                targets.push({ x: x, y: y, w: w, h: h, act: () => select(i) });
+            }
+            s.labels.forEach((v, i) => button(i, i === 3 ? 'QR-код отчёта' : v, 56 + 376 * i, 397, 360, 84));
+            button(-1, 'Готово', 1324, 52, 220, 58);
+            return targets;
+        },
+    };
+}
+
+function attach(ctx, session) {
+    if (!(ctx.spec.screens || []).some((s) => s.name === 'NAV_DIAG')) return;
+    const ui = ctx.ui;
+    let pending = null, summary = false;
+    function cancel() { pending = null; }
+    function read() {
+        const s = session.status();
+        if (pending && (s.running || !s.host || s.host !== pending.host || Date.now() >= pending.until)) cancel();
+        const ask = !!pending;
+        return {
+            running: s.running, pending: ask, host: s.host,
+            title: heading(s) + (s.code ? '    Код ' + s.code : ''),
+            reason: s.reason, info: s.info, delivery: s.delivery,
+            destination: s.host ? 'Сервер   ' + s.host : 'Сервер не настроен. Доступен локальный отчёт.',
+            enabled: [!s.running, !s.running && !!s.host, s.running, !ask && !!s.code],
+            labels: [ask ? 'Отмена' : 'Локально · ' + DURATION,
+                ask ? 'Разрешить отправку' : 'С отправкой · ' + DURATION,
+                'Остановить', summary ? 'Скрыть подробности' : 'Показать результат'],
+        };
+    }
+    function run(i) {
+        const s = read();
+        if (!s.enabled[i]) return;
+        if (i === 1) {
+            const now = Date.now();
+            if (!pending) { pending = { host: s.host, after: now + 1000, until: now + 30000 }; return; }
+            // Ignore a double tap on the same button. Consent expires when the host changes or the menu closes.
+            if (now < pending.after) return;
+            cancel();
+            session.start(true);
+        } else if (pending) cancel();
+        else if (i === 0) session.start(false);
+        else if (i === 2) session.stop();
+        else summary = !summary;
+    }
+    // Only update changed HMI cells while the native menu is visible.
+    let last = {};
+    function refresh() {
+        const s = read();
+        function cell(id, value) {
+            if (last[id] !== value) { ui.text(id, value); last[id] = value; }
+        }
+        cell('NAV_DIAG_TITLE', s.pending ? 'Разрешить отправку на 15 минут?' : s.title);
+        cell('NAV_NOTE', s.pending ? s.destination : [s.reason, summary ? s.info : ''].filter(Boolean).join('\n'));
+        cell('NAV_REASON', s.pending ? PRIVACY : [s.delivery, s.destination].filter(Boolean).join('\n'));
+        ACTIONS.forEach((action, i) => {
+            const id = 'BTN_NAV_' + action;
+            cell(id, s.labels[i]);
+            if (ui.enabled && last[action] !== s.enabled[i]) { ui.enabled(id, s.enabled[i]); last[action] = s.enabled[i]; }
+        });
+    }
+    ACTIONS.forEach((action, i) => ui.onClick('BTN_NAV_' + action, () => { run(i); refresh(); }));
+    ui.onClick('BTN_NAV_DIAG', () => {
+        cancel(); summary = false; last = {};
+        if (ctx.sheet && ctx.sheet(panel(ctx, session, read, run, cancel))) return;
+        refresh();
+        return ui.open('NAV_DIAG');
+    });
+    ui.onVisible((name, on) => {
+        if (name !== 'NAV_DIAG') return;
+        if (on) refresh();
+        else cancel();
+    });
+    if (ctx.loop) ctx.loop('NAV_DIAG', 1, refresh);
+}
+
+module.exports = { attach };

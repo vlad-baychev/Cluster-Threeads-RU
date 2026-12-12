@@ -23,6 +23,8 @@ const Car = require('./kit/car');
 const { ClusterRender } = require('./cluster_render_client.js');
 const { Theme } = require('./theme');
 const nav = require('./nav');
+const NavReport = require('./nav_report');
+const NavReportUI = require('./nav_report_ui');
 const T = require('./turn');
 const L = require('./layout');
 const MapControls = require('./map_controls');
@@ -160,7 +162,10 @@ function engine(ctx) {
                 if (mark) fs.writeFileSync(mark, ver);
             } catch (e) { log.info('Android Auto fields: ' + String(e && e.message || e).slice(0, 120)); }
         }
-        const directions = nav.start(ctx, log, { wanted: () => st.on || hudOn(), onField: (src, name, v) => {
+        const reports = new NavReport.Session({ dataDir: ctx.dataDir, mono: nav.mono,
+            sample: () => NavReport.capture(st, theme, directions.health(), directions.routing(), carplayOn, settings.get('demo') === 'on') });
+        const directions = nav.start(ctx, log, { wanted: () => st.on || hudOn(),
+            onMetric: (code) => reports.metric(code), onField: (src, name, v) => {
             if (src === 'carplay' && name === 'entryButtonSetup') {
                 const on = Number(v) > 0;
                 if (on === carplayOn) return;
@@ -283,7 +288,10 @@ function engine(ctx) {
         // average consumption (B4) and range (B5): the on-board computer, read-only; re-read every 10 s (like Live Data). Raw value on screen
         let rawCons = '';
         Promise.resolve().then(() => ctx.signals.watch(KOMBI, '1', {
-            statusConfigurationKombi5: (v) => { st.viewBlocked = nav.viewBlocked(v); },
+            statusConfigurationKombi5: (v) => {
+                st.viewKnown = !!(v && v.statusNavigationDisplayType != null);
+                st.viewBlocked = nav.viewBlocked(v);
+            },
             statusBordcomputerAverage: (v) => {
                 const s = (() => { try { return JSON.stringify(v); } catch (e) { return String(v); } })();
                 if (!rawCons) log.info('average consumption: first raw ' + String(s).slice(0, 160));
@@ -596,9 +604,14 @@ function engine(ctx) {
                 return;
             }
             st.on = true; st.err = ''; st.map = ''; st.quarantine = '';
+            st.conflict = st.hasDistance = st.hasEta = st.hasLanes = st.hasDestination = false;
+            st.turnSource = 'none';
             cr.on('ready', () => { st.ready = true; st.texts = !!cr.texts; st.cuts = !!cr.cuts; log.info('cluster-render: connected (text ' + st.texts + ', cutout ' + st.cuts + ')'); render(); });
-            cr.on('disconnected', () => { st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
-            cr.on('refused', (op, ref, reason) => log.warn('cluster-render refused ' + op + ' (' + ref + '): ' + reason));
+            cr.on('disconnected', () => { reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
+            cr.on('refused', (op, ref, reason) => {
+                reports.metric('renderRefused');
+                log.warn('cluster-render refused ' + op + ' (' + ref + '): ' + reason);
+            });
             // The detailed host reason is already logged. Placement alone does not confirm video.
             theme.on('hosting', (h) => { st.map = theme.open ? 'in panel' : h.state; render(); });
             // 0.22.4: in the log too (issue #1: whether the window opened could not be told from a QR log)
@@ -626,7 +639,14 @@ function engine(ctx) {
                 if (n % 8 === 0) coverTick();
                 if (++n % 2) return;     // the card: twice per second
                 const v = directions.view('route');
-                const card = theme.setTurn(v.show, Date.now() - destAt <= HUD_ETA_STALE_MS ? dest : null);
+                const fresh = Date.now() - destAt <= HUD_ETA_STALE_MS ? dest : null;
+                const card = theme.setTurn(v.show, fresh);
+                st.turnSource = v.show && v.show.src;
+                st.conflict = !!v.mismatch;
+                st.hasDistance = !!(card && card.dist);
+                st.hasEta = !!(card && card.eta);
+                st.hasDestination = !!(fresh && fresh.travelS != null);
+                st.hasLanes = !!(v.show && v.show.lanes);
                 st.card = guidanceStatus(v, card);
                 if (card && card.eta) st.card += ' | ' + tr('Arrival') + ' ' + card.eta + ', ' + card.left + (card.km ? ', ' + card.km : '');
             }, 250);
@@ -646,9 +666,13 @@ function engine(ctx) {
 
         function labels() { if (ui) ui.text('BTN_TOGGLE', tr(consent() === 'ask' ? 'Yes, share' : st.on ? 'Stop theme' : 'Start theme')); render(); }
 
-        process.on('exit', () => { try { stopTheme(); } catch (e) { /* exiting anyway */ } try { if (hud) hud.close(); } catch (e) { /* exiting anyway */ } });
+        process.on('exit', () => {
+            reports.stop();
+            try { stopTheme(); } catch (e) { /* exiting anyway */ }
+            try { if (hud) hud.close(); } catch (e) { /* exiting anyway */ }
+        });
         // "Stop all" from any kit app: the theme stops and the cluster goes back to the car
-        if (ctx.onPanic) ctx.onPanic((on) => { hudPanic = on; if (on) { stopTheme(); if (hud) hud.hide(); } });
+        if (ctx.onPanic) ctx.onPanic((on) => { hudPanic = on; if (on) { reports.stop(); stopTheme(); if (hud) hud.hide(); } });
 
         // Recreate the host and mask together when the map rectangle changes.
         const themeKey = () => [settings.get('units'), settings.get('pressure'), lang(), settings.get('mapsize'), settings.get('turnPosition')].join('|');
@@ -813,6 +837,7 @@ function engine(ctx) {
             screen = c; ui = c.ui;
             ui.onClick('BTN_TOGGLE', () => { if (consent() === 'ask') answer('on'); else if (theme) stopTheme(); else startTheme(); });
             MapControls.attach(c, settings);
+            NavReportUI.attach(c, reports);
             ui.onVisible((name, on) => { if (name === 'MAIN' && on) render(); });
             c.loop('MAIN', 1, render);
             labels();

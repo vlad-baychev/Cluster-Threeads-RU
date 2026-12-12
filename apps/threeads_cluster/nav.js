@@ -397,7 +397,7 @@ function mono() { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
  * The state behind the HUD's directions: fed the values as they come (with the time), asked for what to show.
  * now is a parameter everywhere so the tests can drive the clock.
  */
-function Tracker() {
+function Tracker(metric) {
     const route = { state: null, provider: null, carplay: false, aa: false, since: null, sureSince: -Infinity, resetAt: -Infinity, sureSeen: false };
     let turn = null, turnAt = 0, dart = null, dartAt = 0, lanes = null, lanesAt = -Infinity, lastErr = null;
     let cluster = null, clusterAt = -Infinity;
@@ -442,10 +442,14 @@ function Tracker() {
             const mismatch = phonesMismatch(route), oldGuide = guide();
             if (src === 'cluster') {
                 if (name === 'available' && v === false) cluster = null;
-                if (name !== 'viewsChanged' || !was || mismatch) return;
+                if (name !== 'viewsChanged') return;
+                if (!was || mismatch) {
+                    if (metric) metric('clusterIgnored');
+                    return;
+                }
                 const next = clusterView(v);
-                if (next === undefined) return;
-                cluster = next; clusterAt = now;
+                if (next !== undefined) { cluster = next; clusterAt = now; }
+                if (metric) metric(next === undefined ? 'clusterOther' : next ? 'clusterDecoded' : 'clusterEmpty');
                 return;
             }
             if (name === 'projectedGuidanceActive') v = activeFlag(v);
@@ -601,6 +605,11 @@ function probe(ctx, note, tap, opts) {
     const tapped = (src, field, v, askedAt) => { try { tap(src, field, v, askedAt); } catch (e) { note('tap error: ' + e); } };
     const subs = [];
     let stopped = false;
+    // Keep initial availability separate from field delivery: existing consumers
+    // only get an initial 'available' event when a source is absent.
+    const initial = (src, value) => {
+        if (!stopped && opts && typeof opts.onInitial === 'function') opts.onInitial(src, value);
+    };
     if (!ctx.signals || !ctx.signals.watch) { note('no signals here'); return { stop() {} }; }
     SOURCES.forEach((S) => {
         const handlers = {};
@@ -610,6 +619,7 @@ function probe(ctx, note, tap, opts) {
         Promise.resolve().then(() => ctx.signals.watch(S.iface, S.inst, handlers, null)).then((res) => {
             if (stopped) { try { res.shutdown(); } catch (e) { /* gone */ } return; }
             subs.push(res);
+            initial(S.name, res.error ? false : res.available);
             if (res.error) { note(S.name + ' not here: ' + String(res.error).slice(0, 200)); return; }
             note(S.name + ' connected' + (res.available ? ', available' : ', waiting for the provider'));
             // availability changes handed on (a source gone takes its route flags with it)
@@ -618,7 +628,7 @@ function probe(ctx, note, tap, opts) {
             const t = setInterval(() => { if (res.available !== was) { was = res.available; tapped(S.name, 'available', was); } }, 2000);
             if (t.unref) t.unref();
             res.timer = t;
-        }).catch((e) => note(S.name + ' error: ' + e));
+        }).catch((e) => { initial(S.name, false); note(S.name + ' error: ' + e); });
     });
     let elProxy = null, proxyFailedAt = -Infinity, callFailedAt = -Infinity, callFails = 0, asking = false, elErr = '';
     const ask = () => {
@@ -659,11 +669,27 @@ function probe(ctx, note, tap, opts) {
 
 /**
  * start(ctx, log, opts): the tracker, fed by the probe. opts.wanted(): the directions are on and a nav widget is
- * shown (the event list is asked only then). Returns { view(mode), routing(), stop() }. Times: mono().
+ * shown (the event list is asked only then). opts.onMetric(code) receives only fixed outcome names.
+ * health() returns a fresh snapshot of service availability and CarPlay guidance (-1 unknown, 0 off, 1 on)
+ * and a provider category. No manoeuvre, distance, error text or raw provider is supplied to either.
  * The app log gets a line for each new kind of thing shown (the distance counting down isn't one), never a street.
  */
 function start(ctx, log, opts) {
-    const T = Tracker();
+    const metric = (code) => {
+        try {
+            if (!opts || typeof opts.onMetric !== 'function') return;
+            const result = opts.onMetric(code);
+            if (result && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
+        } catch (e) { /* diagnostics must not interrupt guidance */ }
+    };
+    const T = Tracker(metric);
+    const health = { cp: -1, provider: 'unknown', cluster: -1, carplay: -1, guidance: -1 };
+    const availability = (src, value) => {
+        if (src !== 'cluster' && src !== 'carplay' && src !== 'guidance') return;
+        health[src] = value === true ? 1 : value === false ? 0 : -1;
+        if (value === false && src === 'carplay') health.cp = -1;
+        if (value === false && src === 'guidance') health.provider = 'unknown';
+    };
     let lastLine = '', lastErrNote = null;
     const note = (s) => { try { if (log) log.info('directions: ' + s); } catch (e) { /* no log */ } };
     const tap = (src, name, v, askedAt) => {
@@ -672,16 +698,26 @@ function start(ctx, log, opts) {
             if (src === 'events') {
                 if (name === 'reply') {
                     const r = T.events(v, now, askedAt);
-                    if (r.stale) return;
+                    if (r.stale) { metric('queryStale'); return; }
+                    if (!r.ok) metric(r.error === 'no view' ? 'queryNoView' : 'queryError');
+                    else if (!r.raw) metric('queryEmpty');
+                    else metric(!r.events.length || r.events[0].kind === 'follow' ? 'queryUnknown' : 'queryDecoded');
                     if (!r.ok && r.error !== lastErrNote) { lastErrNote = r.error; note('event list ' + safeLog(r.error)); }
-                } else if (name === 'error') T.failed(v);
+                } else if (name === 'error') { T.failed(v); metric('queryFailed'); }
                 return;
+            }
+            if (name === 'available') availability(src, v);
+            else if (src === 'carplay' && name === 'projectedGuidanceActive') {
+                health.cp = activeFlag(v) ? 1 : v === false || v === 0 || v === '0' || v === 'false' ? 0 : -1;
+            } else if (src === 'guidance' && name === 'guidingProvider') {
+                const p = enumOf('ProjectedModeGuidingProvider', v);
+                health.provider = v == null ? 'unknown' : p === 'CAR_PLAY' ? 'cp' : p === 'ANDROID_AUTO' ? 'aa' : p === 'NONE' ? 'none' : 'other';
             }
             if (opts && typeof opts.onField === 'function' && src !== 'cluster') opts.onField(src, name, v);
             T.field(src, name, v, now);
         } catch (e) { note('error ' + e); }
     };
-    const P = probe(ctx, note, tap, { wanted: opts && opts.wanted, routing: () => T.routing() });
+    const P = probe(ctx, note, tap, { wanted: opts && opts.wanted, routing: () => T.routing(), onInitial: availability });
     return {
         tap: tap,
         view(mode) {
@@ -695,6 +731,7 @@ function start(ctx, log, opts) {
             } catch (e) { return { show: null, giveWay: false }; }
         },
         routing: () => T.routing(),
+        health: () => Object.assign({}, health),
         queryFailed: () => !!T.error(),
         stop() { P.stop(); },
     };

@@ -1,8 +1,8 @@
 {
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
-  "description": "Приборка ID7 с подсказками о манёврах и режимом карты 1:1. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.19",
+  "description": "Приборка ID7 с диагностикой навигации на 15 минут. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
+  "version": "0.22.20",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -151,6 +151,10 @@
         [
           "BTN_MAP_POS",
           "Map position"
+        ],
+        [
+          "BTN_NAV_DIAG",
+          "Диагностика"
         ]
       ]
     },
@@ -167,6 +171,19 @@
         ["button", "BTN_MAP_TOP", "Align to top"],
         ["button", "BTN_MAP_RESET", "Reset position"],
         ["button", "BTN_MAP_STEP", "Step"]
+      ]
+    },
+    {
+      "name": "NAV_DIAG",
+      "kind": "menu",
+      "title": "Диагностика навигации",
+      "items": [
+        ["text3", "NAV_NOTE", "Только статусы и счётчики за 15 минут"],
+        ["text3", "NAV_REASON", "Без VIN, адресов и координат"],
+        ["button", "BTN_NAV_LOCAL", "Записать в машине"],
+        ["button", "BTN_NAV_SEND", "Отправка отчёта"],
+        ["button", "BTN_NAV_STOP", "Остановить"],
+        ["button", "BTN_NAV_RESULT", "Показать результат"]
       ]
     }
   ],
