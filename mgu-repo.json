@@ -35,6 +35,12 @@
       "kind": "tool",
       "path": "native/threeads-telemetry-d",
       "optional": true
+    },
+    {
+      "id": "threeads-nav-d",
+      "kind": "tool",
+      "path": "native/threeads-nav-d",
+      "optional": true
     }
   ]
 }
