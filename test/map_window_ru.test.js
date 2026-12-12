@@ -35,8 +35,21 @@ for (const mode of ['classic', 'balanced', 'compact']) {
     assertWindow(th, true);
 
     // Same host, different video states. The app receives NO notification when WOC hides only the video.
+    // A renderer may advertise cutouts yet leave video behind the transparent
+    // window. Exercise the real layers without the preview's final stock copy.
+    cr.cutouts.clear();
     const idle = compose(cr, null, false);
     const visible = compose(cr, map, true);
+    const box = L.B8.free, backing = cr.layers.get(ref).opts;
+    assert.ok(h.x + h.w <= box.x - 2 && backing.x + backing.w <= box.x - 2);
+    assert.ok(h.x + h.w <= backing.x + backing.w);
+    for (const cv of [idle, visible]) {
+        for (let y = box.y; y < box.y + box.h; y++) {
+            const i = (cv.w * y + box.x) * 4, end = i + box.w * 4;
+            assert.deepStrictEqual(cv.d.subarray(i, end), stock.d.subarray(i, end), mode + ': gear row ' + y);
+        }
+        assert.deepStrictEqual(at(cv, 1220, 130), [11, 15, 21], 'no stock gauges beyond the video');
+    }
     for (let x = 20; x <= 1000; x += 37) {
         for (let y = h.y + 16; y < h.y + h.h - 16; y += 17) {
             assert.deepStrictEqual(at(idle, x, y), [11, 15, 21], mode + ': stock behind missing video');
@@ -59,11 +72,11 @@ for (const mode of ['classic', 'balanced', 'compact']) {
     const car = (L.MAP_SRC.w / 2 - h.src_x) * h.w / h.src_w;
     assert.ok(car < L.CAMERA[0] && Math.abs(car - L.slantX(th.v, h.h / 2) / 2) < 40);
     if (mode !== 'classic') {
-        assert.strictEqual(h.src_h * h.w, h.src_w * h.h, 'no nonuniform scaling');
+        assert.ok(Math.abs(h.w * h.src_h / h.h - h.src_w) <= 1, 'right crop rounded to the closest even source column');
         assert.ok(h.h < L.TURN_CARD.trip.y && h.src_w > L.hostOpts(L.B8).src_w);
-        assert.ok(h.w > L.slantX(th.v, 0) - 3 * th.v.slant.band / Math.cos(th.v.slant.deg * Math.PI / 180));
+        assert.strictEqual(h.w, L.MAP_RIGHT);
     } else assert.deepStrictEqual(h, L.hostOpts(L.B8));
-    if (mode === 'compact') assert.strictEqual(h.src_w, L.MAP_SRC.w);
+    if (mode === 'compact') assert.strictEqual(h.src_x, 0);
     console.log('ok ' + mode + ': uncovered fallback, active map, cutout, scale, camera and ETA');
 
     cr.emit('hosting', 'map', { state: 'waiting', reason: 'another host' });
@@ -119,7 +132,13 @@ const messages = () => wire.filter((m) => m[4] === 0x4a).map((m) => JSON.parse(m
 const backing = messages().find((m) => m.op === 'layer' && m.ref === theme.refs.backing);
 assert.ok(backing.exclusive === 1 && backing.class === 'ambient' && backing.z === -1000);
 const host = messages().find((m) => m.op === 'host');
-assert.strictEqual(host.w, L.mapLayout(option.default).map.w);
+assert.strictEqual(host.w, L.hostOpts(L.mapLayout(option.default)).w);
+function verifyOrder() {
+    const ops = messages().map((m) => m.op);
+    assert.ok(ops.indexOf('cutout') >= 0 && ops.indexOf('cutout') < ops.indexOf('host'));
+    assert.ok(messages().filter((m) => m.op === 'host').every((m) => m.x + m.w < L.B8.free.x));
+}
+verifyOrder();
 const imageFrame = wire.find((m) => m[4] === 0x46);
 assert.strictEqual(imageFrame.readUInt32LE(5), backing.ref);
 assert.strictEqual(imageFrame.length - 19, 64);
@@ -133,6 +152,7 @@ actual.emit('disconnected');
 wire.length = 0;
 actual.connected = true;
 hello();
+verifyOrder();
 const mask = messages().find((m) => m.op === 'uniform' && m.ref === theme.refs.bg && m.name === 'u_shape');
 assert.strictEqual(mask.v.split(' ')[3], '0');
 assert.ok(wire.some((m) => m[4] === 0x46 && m.readUInt32LE(5) === backing.ref));

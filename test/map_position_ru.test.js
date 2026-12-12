@@ -45,7 +45,7 @@ for (const mode of modes) {
                 assert.ok(Number.isInteger(n) && n >= 0 && n % 2 === 0);
             }
             assert.ok(h.w >= 64 && h.h >= 32 && h.src_w >= 64 && h.src_h >= 32);
-            assert.ok(h.x + h.w <= L.B8.map.w && h.y + h.h <= L.PANEL.h);
+            assert.ok(h.x + h.w <= L.B8.free.x - 2 && h.y + h.h <= L.PANEL.h);
             assert.ok(h.src_x + h.src_w <= L.MAP_SRC.w && h.src_y + h.src_h <= L.MAP_SRC.h);
             assert.strictEqual((h.edge_top || 0) + h.h + (h.edge_bottom || 0), 720);
             assert.strictEqual(h.edge_top || 0, h.y);

@@ -10,7 +10,7 @@ const colors = [[0.043, 0.059, 0.082], [0.16, 0.62, 0.86], [0.14, 0.22, 0.56], [
 const uniforms = {
     u_size: [L.PANEL.w, L.PANEL.h], u_slant: k,
     u_rect: [m.x, m.y, m.w, m.h], u_shape: [m.r, m.vig, L.stripY(v), 0],
-    u_hole2: [gear.x, gear.y, gear.w, gear.h]
+    u_hole2: [gear.x, gear.y, gear.w, gear.h], u_opt: [0, 0, 0, L.MAP_RIGHT]
 };
 const shade = S.js.bg(uniforms);
 const open = S.js.bg(Object.assign({}, uniforms, { u_shape: [m.r, m.vig, L.stripY(v), 1] }));

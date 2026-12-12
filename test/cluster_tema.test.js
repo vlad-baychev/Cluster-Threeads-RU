@@ -153,7 +153,7 @@ test('background (JS twin): map on the left, black right of the M edge (with str
     const t = make(), m = L.B8.map, u = t.cr.layers.get(t.th.refs.bg).uniforms;
     assert.deepStrictEqual(u.u_rect, [m.x, m.y, m.w, m.h]);
     assert.deepStrictEqual(u.u_slant, L.slantU(L.B8));
-    assert.deepStrictEqual([u.u_hole, u.u_holer, u.u_rev, u.u_opt], [[0, 0, 0, 0], [0], [0, 0, 0, 0], [0, 0, 0, 0]], 'options of the old layouts off');
+    assert.deepStrictEqual([u.u_hole, u.u_holer, u.u_rev, u.u_opt], [[0, 0, 0, 0], [0], [0, 0, 0, 0], [0, 0, 0, L.MAP_RIGHT]], 'map stops before the stock strip');
     const at = (open) => S.js.bg(Object.assign({}, u, { u_shape: [m.r, m.vig, L.stripY(L.B8), open] }));
     const o = at(1), c = at(0);
     assert.ok(o(600, 360)[3] < 0.01, 'map visible');
@@ -169,7 +169,9 @@ test('background (JS twin): map on the left, black right of the M edge (with str
     assert.ok(px(1.5)[2] > 0.5 && px(1.5)[1] < 0.3, 'dark blue');
     assert.ok(px(0.5)[0] > 0.8 && px(0.5)[2] < 0.2, 'red');
     assert.deepStrictEqual(px(-1).slice(0, 3), [0, 0, 0], 'then black');
-    assert.ok(px(4)[3] > 0.5 && px(4)[3] < 1, 'the map fades into the stripes (vignette)');
+    const fade = o(L.MAP_RIGHT - 0.4 * m.vig, y)[3];
+    assert.ok(fade > 0.5 && fade < 1, 'the map fades before the video ends');
+    assert.strictEqual(px(4)[3], 1, 'stock gauges stay hidden up to the stripes');
 });
 
 test('shaders: GLSL ES 1.00, small, the uniforms sent exist in the shader', () => {
@@ -752,12 +754,12 @@ test('0.8.14: range yellow below 100 km, red below 50, rest of the row white, sa
     const cr = new FakeCR(), th = new Theme(cr, { now: () => now }).build(), r = th.refs.info;
     const K = L.B8.info, f = realArt.turnFonts().small;
     const vis = (ref) => cr.layers.get(ref).opts.visible, txt = (ref) => cr.layers.get(ref).text;
-    const xr = (ref) => cr.layers.get(ref).opts.x + 700;
+    const xr = (ref) => cr.layers.get(ref).opts.x + cr.layers.get(ref).opts.w;
     now += 1000; th.setValues(50, 2200); th.setCons(7.4); th.setTank(52); th.setRange(611);
     assert.deepStrictEqual(r.mid.map(vis), [true, false, false]);
     assert.deepStrictEqual([txt(r.text), txt(r.mid[0]), txt(r.post)], ['2.2', '611 km', '52%   7.4 l']);
     assert.strictEqual(xr(r.post), K.right);
-    assert.strictEqual(xr(r.mid[0]), Math.round(K.right - f.width('52%   7.4 l', K.em) - f.width('  ', K.em)));
+    assert.strictEqual(xr(r.mid[0]), Math.round(K.right - f.width('  52%   7.4 l', f.px(K.em) * f.size / f.line)));
     th.setRange(86);
     assert.deepStrictEqual(r.mid.map(vis), [false, true, false]);
     assert.strictEqual(txt(r.mid[1]), '86 km');
