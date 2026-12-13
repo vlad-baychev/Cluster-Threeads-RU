@@ -95,6 +95,7 @@ class Session {
         this.now = opts.now || Date.now;
         this.mono = opts.mono || (() => process.uptime() * 1000);
         this.sample = opts.sample;
+        this.projected = opts.projected || (() => -1);
         this.endpoint = opts.endpoint || endpoint;
         this.file = opts.dataDir && path.join(opts.dataDir, W.FILE);
         this.ack = opts.dataDir && path.join(opts.dataDir, W.STATUS);
@@ -113,7 +114,7 @@ class Session {
         }
         const counts = {};
         W.COUNTS.forEach((k) => { counts[k] = 0; });
-        this.r = { v: 1, build: '0.22.20', code: crypto.randomBytes(6).toString('hex'), sec: 0,
+        this.r = { v: 2, build: '0.22.25', code: crypto.randomBytes(6).toString('hex'), sec: 0,
             counts: counts, current: null, lastRoute: null };
         this.running = true;
         this.deliveredSec = null;
@@ -136,6 +137,21 @@ class Session {
         const c = this.r.counts;
         if (c[k] < 65535) c[k]++;
     }
+    // The caller supplies presence flags only. A successful setTurn is not physical display feedback.
+    frame(lanes, drawn, road, labelled) {
+        if (!this.running || this.elapsed() >= W.SECONDS) return;
+        const c = this.r.counts;
+        if (c.turnFrames >= 65535) return;
+        c.turnFrames++;
+        if (lanes === true) {
+            c.laneFrames++;
+            if (drawn === true) c.laneDrawn++;
+        }
+        if (road === true) {
+            c.roadFrames++;
+            if (labelled === true) c.roadDrawn++;
+        }
+    }
     tick() {
         if (!this.running) return;
         const r = this.r;
@@ -147,7 +163,20 @@ class Session {
             r.current = s;
             if (s.route) r.lastRoute = s;
             r.counts.samples++;
-            if (s.route) r.counts.routing++;
+            const c = r.counts;
+            if (s.route) c.routing++;
+            if (s.lanes) c.laneSamples++;
+            if (s.cp === 1) c.cpRouting++;
+            if (s.phone === 1) c.cpPhone++;
+            if (s.provider === 'cp') c.cpProvider++;
+            if (s.carplay === 1) c.cpService++;
+            if (s.mismatch) c.conflicts++;
+            const projected = this.projected();
+            if (projected === 1) c.projectedReady++;
+            if (projected === 0) c.projectedMissing++;
+            if (s.source === 'events') c.sourceEvents++;
+            if (s.source === 'cluster') c.sourceCluster++;
+            if (s.source === 'dart') c.sourceDart++;
             ['shown', 'distance', 'eta', 'mapOpen'].forEach((k) => { if (s[k]) r.counts[k]++; });
             if (!W.valid(r)) throw new Error('schema');
             if (!this.remote) return;
@@ -200,14 +229,21 @@ class Session {
             deliveredSec: this.deliveredSec,
             remaining: this.running ? W.SECONDS - r.sec : 0, code: r ? r.code : '',
             reason: r ? (prev ? 'Последний маршрут. ' : '') + reason(r.lastRoute || r.current, c) : 'Сеанс не запущен',
-            info: r ? 'Из ' + c.samples + ' проверок    Карта ' + c.mapOpen + '    Маршрут ' + c.routing + '    Подсказка ' + c.shown : '' };
+            info: r ? 'Карта ' + c.mapOpen + '/' + c.samples + '    Маршрут ' + c.routing +
+                '    Подсказка ' + c.shown + '    CarPlay ' + c.cpRouting + '    С полосами ' + c.laneSamples : '',
+            laneInfo: r ? 'Полосы    Сообщений ' + (c.laneGuidance + c.laneProjected) +
+                '    Распознано ' + (c.laneGuidanceDecoded + c.laneProjectedDecoded) +
+                '    В списках ' + (c.laneQuery + c.laneCluster) + '    Кадров с полосами ' + c.laneDrawn : '' };
     }
     text() {
         const r = this.r;
         if (!W.valid(r)) return 'Нет отчёта';
         const s = r.lastRoute || r.current;
         return ['RU ' + r.build + ' ' + r.code + ' ' + r.sec + 's ' + (r.lastRoute ? 'route' : 'current'),
-            'counts ' + W.COUNTS.map((k) => r.counts[k]).join(','),
+            'counts ' + W.LEGACY_COUNTS.map((k) => r.counts[k]).join(','),
+            'input ' + W.INPUT.map((k) => r.counts[k]).join(','),
+            'frames ' + W.FRAMES.map((k) => r.counts[k]).join(','),
+            'samples ' + W.SAMPLES.map((k) => r.counts[k]).join(','),
             'service ' + W.TRI.map((k) => s[k]).join(',') + ' ' + s.provider + ' ' + s.source,
             'flags ' + W.FLAGS.map((k) => Number(s[k])).join(''),
             'map ' + s.size + ' ' + W.GEOMETRY.map((k) => s[k]).join(',')].join('\n');

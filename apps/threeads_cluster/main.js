@@ -167,6 +167,7 @@ function engine(ctx) {
             } catch (e) { log.info('Android Auto fields: ' + String(e && e.message || e).slice(0, 120)); }
         }
         const reports = new NavReport.Session({ dataDir: ctx.dataDir, mono: nav.mono,
+            projected: () => directions.projectedAvailable(),
             sample: () => NavReport.capture(st, theme, directions.health(), directions.routing(), carplayOn, settings.get('demo') === 'on') });
         const directions = nav.start(ctx, log, { wanted: () => st.on || hudOn(),
             onMetric: (code) => reports.metric(code), onField: (src, name, v) => {
@@ -653,6 +654,11 @@ function engine(ctx) {
                 st.hasEta = !!(card && card.eta);
                 st.hasDestination = !!(fresh && fresh.travelS != null);
                 st.hasLanes = !!(v.show && v.show.lanes);
+                if (reports.running && v.show) {
+                    const visible = drawable && theme.cardVis && !!card;
+                    reports.frame(st.hasLanes, visible && !!(card.lanes && card.lanes.n),
+                        !!v.show.road, visible && !!card.road);
+                }
                 st.card = guidanceStatus(v, card);
                 if (card && card.eta) st.card = tr(st.card) + ' | ' + tr('Arrival') + ' ' + card.eta + ', ' + card.left + (card.km ? ', ' + card.km : '');
             }, 250);

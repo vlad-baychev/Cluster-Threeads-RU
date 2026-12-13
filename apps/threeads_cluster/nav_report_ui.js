@@ -68,8 +68,9 @@ function panel(ctx, session, read, run, cancel) {
             line(s.pending ? 'Разрешить отправку отчётов на 15 минут?' : s.title, 162, 34, t.text, true);
             line(s.pending ? PRIVACY : s.reason, 213, 29, t.text);
             line(s.pending ? 'Остановить отправку можно в любой момент.' : s.info, 256, 25, t.dim);
-            line(s.destination, 308, 26, s.pending ? t.text : t.dim, s.pending);
-            line(s.pending ? 'Для подтверждения ещё раз выберите отправку.' : s.delivery || PRIVACY, 351, 25, t.dim);
+            if (!s.pending) line(s.laneInfo, 293, 25, t.text);
+            line(s.destination, !s.pending && s.laneInfo ? 328 : 308, 25, s.pending ? t.text : t.dim, s.pending);
+            line(s.pending ? 'Для подтверждения ещё раз выберите отправку.' : s.delivery || PRIVACY, !s.pending && s.laneInfo ? 364 : 351, 25, t.dim);
             function button(i, label, x, y, w, h) {
                 const enabled = i === -1 || s.enabled[i], on = focus === i;
                 r.roundRect(x, y, w, h, 16, !enabled ? '#111923' : on ? '#095e96' : '#1a283a');
@@ -97,7 +98,7 @@ function attach(ctx, session) {
         return {
             running: s.running, pending: ask, host: s.host,
             title: heading(s) + (s.code ? '    Код ' + s.code : ''),
-            reason: s.reason, info: s.info,
+            reason: s.reason, info: s.info, laneInfo: s.laneInfo || '',
             delivery: s.delivery === 'Доставлено' && Number.isInteger(s.deliveredSec)
                 ? s.delivery + ' · данные на ' + Math.floor(s.deliveredSec / 60) + ':' +
                     ('0' + s.deliveredSec % 60).slice(-2) + ' от начала сеанса' : s.delivery,
@@ -131,7 +132,7 @@ function attach(ctx, session) {
             if (last[id] !== value) { ui.text(id, value); last[id] = value; }
         }
         cell('NAV_DIAG_TITLE', s.pending ? 'Разрешить отправку на 15 минут?' : s.title);
-        cell('NAV_NOTE', s.pending ? s.destination : [s.reason, summary ? s.info : ''].filter(Boolean).join('\n'));
+        cell('NAV_NOTE', s.pending ? s.destination : [s.reason, summary ? s.info : '', s.laneInfo].filter(Boolean).join('\n'));
         cell('NAV_REASON', s.pending ? PRIVACY : [s.delivery, s.destination].filter(Boolean).join('\n'));
         ACTIONS.forEach((action, i) => {
             const id = 'BTN_NAV_' + action;

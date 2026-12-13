@@ -1,8 +1,8 @@
 {
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
-  "description": "Приборка ID7 с диагностикой навигации на 15 минут. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.24",
+  "description": "Приборка ID7 со счётчиками полос и диагностикой CarPlay на 15 минут. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
+  "version": "0.22.25",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",

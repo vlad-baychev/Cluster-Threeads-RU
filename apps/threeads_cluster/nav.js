@@ -234,9 +234,18 @@ function decodeEvents(reply) {
     return out;
 }
 
+// Count at most once per view, even when several slots carry lane data.
+// Never treat an embedded lane event as the current turn or splice it into another one.
+function containsLane(events) {
+    return events.some((event) => {
+        const body = event && isObj(event.maneuver) ? event.maneuver : event;
+        return isObj(body) && isObj(body.laneGuiding);
+    });
+}
+
 /** The G05 catalogue describes ViewsUpdate.viewsContent as a map keyed by ViewID.
  * Ignore other screens. An empty cluster update explicitly clears its old turn. */
-function clusterView(v) {
+function clusterView(v, metric) {
     const update = isObj(v) && isObj(v.content) ? v.content : v;
     const views = update && update.viewsContent, id = 'IC.RB.Main';
     let view;
@@ -252,6 +261,7 @@ function clusterView(v) {
         view = views[id];
     }
     if (!isObj(view) || !Array.isArray(view.eventsInView)) return null;
+    if (metric && containsLane(view.eventsInView)) metric('laneCluster');
     // This is a fixed list of display slots. A blank first slot is never
     // permission to promote the second manoeuvre to the current one.
     const first = view.eventsInView[0];
@@ -314,6 +324,32 @@ function decodeLanes(v) {
         rec: isFinite(rec) && rec >= 0 && rec < lanes.length ? rec : null,
         markers: Array.isArray(row.laneMarkers) ? row.laneMarkers.map((x) => enumOf('LaneMarker', x)) : [],
     };
+}
+
+// Record every notification, including a row that was cleared before the next
+// UI frame. Keep the two BMW sources distinct even when their rows coincide.
+function laneUpdate(metric, src, value, decoded) {
+    if (!metric || (src !== 'guidance' && src !== 'phone')) return;
+    const key = src === 'guidance' ? 'laneGuidance' : 'laneProjected';
+    metric(key);
+    const rows = isObj(value) && value.rows, first = Array.isArray(rows) && rows[0];
+    if (Array.isArray(rows) && (!rows.length || (isObj(first) && Array.isArray(first.lanes) && !first.lanes.length))) {
+        metric(key + 'Empty');
+        return;
+    }
+    // decodeLanes tolerates malformed cells by replacing them with defaults.
+    // They alone are not evidence of a recognized lane message.
+    const known = (l, i) => l && (l.follow !== 'NONE' || l.others.length || l.hi || l.info !== 'NONE' ||
+        (isObj(first.lanes[i]) && enumOf('TurnDirection', first.lanes[i].directionToFollow) === 'NONE'));
+    if (!decoded || !decoded.lanes.some(known)) {
+        metric(key + 'Unknown');
+        return;
+    }
+    metric(key + 'Decoded');
+    const rec = first.recommendedCarPositionLaneIndex;
+    const indexed = Number.isInteger(decoded.rec) && (typeof rec === 'number' ||
+        (typeof rec === 'string' && /^\d+$/.test(rec))) && known(decoded.lanes[decoded.rec], decoded.rec);
+    if (indexed || decoded.lanes.some((l) => l.hi)) metric(key + 'Recommended');
 }
 
 /** A route for certain: BMW's guidance active, or the phone's (CarPlay / Android Auto) guiding. */
@@ -470,7 +506,7 @@ function Tracker(metric) {
                     if (metric) metric('clusterIgnored');
                     return;
                 }
-                const next = clusterView(v);
+                const next = clusterView(v, metric);
                 if (next !== undefined) { cluster = next; clusterAt = now; }
                 if (metric) metric(next === undefined ? 'clusterOther' : next ? 'clusterDecoded' : 'clusterEmpty');
                 return;
@@ -491,7 +527,10 @@ function Tracker(metric) {
             else if (src === 'guidance' && name === 'guidingProvider') route.provider = v === null || v === undefined ? null : enumOf('ProjectedModeGuidingProvider', v) || String(v);
             else if (name === 'projectedGuidanceActive') route[src === 'carplay' ? 'carplay' : 'aa'] = v === true;
             else if (name === 'conclusiveDart') { dart = decodeDart(v); dartAt = now; seen(dart, now); }
-            else if (name === 'currentLaneGuiding') { lanes = decodeLanes(v); lanesAt = now; }
+            else if (name === 'currentLaneGuiding') {
+                lanes = decodeLanes(v); lanesAt = now;
+                laneUpdate(metric, src, v, lanes);
+            }
             if (routeSure(route)) route.sureSeen = true;
             // giving way counts from when the route became certain, not from the provider (it may be set long before)
             if (routeSure(route) && !wasSure) route.sureSince = now;
@@ -519,6 +558,7 @@ function Tracker(metric) {
             if (!routing() || phonesMismatch(route) || (typeof askedAt === 'number' && askedAt <= route.resetAt)) return { ok: false, error: 'from before the route changed', events: [], raw: 0, stale: true };
             const r = decodeEvents(reply);
             if (!r.ok) { lastErr = r.error; return r; }
+            if (metric && containsLane(reply.viewContent[0].eventsInView)) metric('laneQuery');
             lastErr = null; lastDataAt = now;
             turn = r.events[0] ? Object.assign({}, r.events[0], { then: staleThen(r.uids) ? null : thenOf(r.events[0], r.events[1]) }) : null; turnAt = now;
             if (turn) cluster = null;
@@ -735,13 +775,20 @@ function start(ctx, log, opts) {
     };
     const T = Tracker(metric);
     const health = { cp: -1, provider: 'unknown', cluster: -1, carplay: -1, guidance: -1 };
+    let projected = -1;
     const availability = (src, value) => {
+        if (src === 'phone') {
+            const state = value === true ? 1 : value === false ? 0 : -1;
+            if (state !== projected && state !== -1) metric(state ? 'laneProjectedUp' : 'laneProjectedDown');
+            projected = state;
+            return;
+        }
         if (src !== 'cluster' && src !== 'carplay' && src !== 'guidance') return;
         health[src] = value === true ? 1 : value === false ? 0 : -1;
         if (value === false && src === 'carplay') health.cp = -1;
         if (value === false && src === 'guidance') health.provider = 'unknown';
     };
-    let lastLine = '', lastErrNote = null;
+    let lastLine = '', lastErrNote = null, cpConnected = null;
     const note = (s) => { try { if (log) log.info('directions: ' + s); } catch (e) { /* no log */ } };
     const tap = (src, name, v, askedAt) => {
         try {
@@ -757,11 +804,26 @@ function start(ctx, log, opts) {
                 } else if (name === 'error') { T.failed(v); metric('queryFailed'); }
                 return;
             }
+            // Count connection transitions separately from the recurrent
+            // projectedGuidanceActive flag (also refreshed by the poll).
+            if (src === 'carplay') {
+                let connected = cpConnected;
+                if (name === 'available' && v === false && cpConnected === true) connected = false;
+                if (name === 'entryButtonSetup') {
+                    if (v === 0 || v === '0') connected = false;
+                    else if ((typeof v === 'number' || typeof v === 'string') && Number(v) > 0) connected = true;
+                }
+                if (connected !== cpConnected) {
+                    cpConnected = connected;
+                    metric(connected ? 'cpConnected' : 'cpDisconnected');
+                }
+            }
             if (name === 'available') availability(src, v);
             else if (src === 'carplay' && name === 'entryButtonSetup' && (v === 0 || v === '0')) health.cp = -1;
             else if (src === 'carplay' && name === 'projectedGuidanceActive') {
                 const flag = guidanceFlag(v);
                 health.cp = flag === null ? -1 : Number(flag);
+                metric(flag === null ? 'cpUnknown' : flag ? 'cpActive' : 'cpInactive');
             } else if (src === 'guidance' && name === 'guidingProvider') {
                 const p = enumOf('ProjectedModeGuidingProvider', v);
                 health.provider = v == null ? 'unknown' : p === 'CAR_PLAY' ? 'cp' : p === 'ANDROID_AUTO' ? 'aa' : p === 'NONE' ? 'none' : 'other';
@@ -786,6 +848,7 @@ function start(ctx, log, opts) {
         routing: () => T.routing(),
         generation: () => T.generation(),
         health: () => Object.assign({}, health),
+        projectedAvailable: () => projected,
         queryFailed: () => !!T.error(),
         stop() { P.stop(); },
     };
