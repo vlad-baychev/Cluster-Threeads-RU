@@ -6,6 +6,8 @@ After=local-fs.target
 
 [Service]
 User=root
+RuntimeDirectory=threeads-nav-d
+RuntimeDirectoryMode=0755
 ExecStartPre=-/bin/sh -c 'mkdir -p /var/opt/threeads-nav-d/state && chmod 0755 /var/opt/threeads-nav-d && chmod 0700 /var/opt/threeads-nav-d/state'
 ExecStart=/usr/bin/node /var/opt/threeads-nav-d/current/sender.js
 Restart=on-failure
