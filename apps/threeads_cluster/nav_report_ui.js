@@ -97,7 +97,10 @@ function attach(ctx, session) {
         return {
             running: s.running, pending: ask, host: s.host,
             title: heading(s) + (s.code ? '    Код ' + s.code : ''),
-            reason: s.reason, info: s.info, delivery: s.delivery,
+            reason: s.reason, info: s.info,
+            delivery: s.delivery === 'Доставлено' && Number.isInteger(s.deliveredSec)
+                ? s.delivery + ' · данные на ' + Math.floor(s.deliveredSec / 60) + ':' +
+                    ('0' + s.deliveredSec % 60).slice(-2) + ' от начала сеанса' : s.delivery,
             destination: s.host ? 'Сервер   ' + s.host : 'Сервер не настроен. Доступен локальный отчёт.',
             enabled: [!s.running, !s.running && !!s.host, s.running, !ask && !!s.code],
             labels: [ask ? 'Отмена' : 'Локально · ' + DURATION,

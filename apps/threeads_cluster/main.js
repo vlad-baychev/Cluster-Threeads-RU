@@ -139,7 +139,9 @@ function engine(ctx) {
             if (!st.ready || !st.texts) return 'Waiting for text layers';
             if (v.show) {
                 const source = v.show.src === 'cluster' ? tr('BMW cluster') : tr('Maneuver');
-                return source + (card && card.dist ? '  ' + card.dist : '');
+                const road = lang() === 'ru' && card && v.show.kind !== 'destination'
+                    ? (T.clean(v.show.road) ? ' · дорога есть' : ' · без названия') : '';
+                return source + (card && card.dist ? '  ' + card.dist : '') + road;
             }
             if (st.viewBlocked) return 'Select Map view in BMW';
             if (directions.queryFailed()) return 'No guidance response';
@@ -200,10 +202,10 @@ function engine(ctx) {
             st.phone = phone;
             phoneSync();
         } });
-        let dest = null, destAt = -Infinity;
+        const destination = T.destinationTracker(directions, nav.mono);
         Promise.resolve().then(() => ctx.signals.watch(GUIDANCE, 'Main_Instance', {
             finalDestinationInfo: (v) => {
-                dest = T.destinationOf(v); destAt = Date.now();
+                destination.feed(v);
                 const keys = v && typeof v === 'object' ? Object.keys(v).join(',') : '';
                 if (keys && keys !== st.destKeys) { st.destKeys = keys; log.info('finalDestinationInfo: keys ' + keys); }
             },
@@ -212,11 +214,10 @@ function engine(ctx) {
         // 0.18.0: the turn on the HUD (setting "HUD turn info", off by default; hud.js), with the theme on or off.
         // Its own cluster-render connection, made only while the setting is on.
         let hud = null, hudPanic = false, hudMode = settings.get('hud') || 'off', hudLine = '';
-        const HUD_ETA_STALE_MS = 120000;     // an arrival time not renewed for this long is not shown
         function hudOn() { return (settings.get('hud') || 'off') !== 'off' && !hudPanic; }
-        function hudEta() {
-            if (settings.get('hudEta') === false || !directions.routing() || !dest || dest.travelS == null) return null;
-            if (Date.now() - destAt > HUD_ETA_STALE_MS) return null;
+        function hudEta(v) {
+            const dest = destination.current(v);
+            if (settings.get('hudEta') === false || !dest || dest.travelS == null) return null;
             return { at: T.clockRO(Date.now() + dest.travelS * 1000), left: T.fmtLeft(dest.travelS) };
         }
         function hudTick() {
@@ -225,7 +226,7 @@ function engine(ctx) {
                 if (!hud) hud = Hud.create(log, { place: () => ({ dx: settings.get('hudX'), dy: settings.get('hudY'), scale: (Number(settings.get('hudSize')) || 100) / 100 }) });
                 const v = directions.view(settings.get('hud') === 'near' ? 'near' : 'route');
                 // on a BMW route without readable turns nav.js says to give way to BMW's own card
-                const m = v.giveWay ? null : v.show, e = v.giveWay ? null : hudEta();
+                const m = v.giveWay ? null : v.show, e = v.giveWay ? null : hudEta(v);
                 hud.update(m, e, { palette: settings.get('hudPalette') || 'colour', lang: lang() });
                 const line = hud.sampling() ? 'sample' : m ? nav.describe(m).replace(/ <\d+ chars>/, '') : v.giveWay ? 'left to BMW' : 'nothing';
                 const core = line.replace(/ [\d.,]+ (km|m|mi|yd|ft)\b/, '');
@@ -643,8 +644,9 @@ function engine(ctx) {
                 if (n % 8 === 0) coverTick();
                 if (++n % 2) return;     // the card: twice per second
                 const v = directions.view('route');
-                const fresh = Date.now() - destAt <= HUD_ETA_STALE_MS ? dest : null;
-                const card = theme.setTurn(v.show, fresh);
+                const fresh = destination.current(v);
+                const drawable = st.ready && st.texts && !st.quarantine;
+                const card = theme.setTurn(drawable ? v.show : null, drawable ? fresh : null);
                 st.turnSource = v.show && v.show.src;
                 st.conflict = !!v.mismatch;
                 st.hasDistance = !!(card && card.dist);
@@ -652,7 +654,7 @@ function engine(ctx) {
                 st.hasDestination = !!(fresh && fresh.travelS != null);
                 st.hasLanes = !!(v.show && v.show.lanes);
                 st.card = guidanceStatus(v, card);
-                if (card && card.eta) st.card += ' | ' + tr('Arrival') + ' ' + card.eta + ', ' + card.left + (card.km ? ', ' + card.km : '');
+                if (card && card.eta) st.card = tr(st.card) + ' | ' + tr('Arrival') + ' ' + card.eta + ', ' + card.left + (card.km ? ', ' + card.km : '');
             }, 250);
             log.info('theme started');
             labels();

@@ -18,7 +18,7 @@ function capture(st, theme, health, routing, carplay, demo) {
         mismatch: !!(theme && st.conflict), noCard: !!t.cardOff, intro: !!t.carSt,
         turnLayer: !!(t.refs && t.refs.turn), shown: !!(theme && t.cardVis && st.ready && st.texts),
         distance: !!(theme && st.ready && st.texts && st.hasDistance && t.cardVis),
-        eta: !!(theme && st.ready && st.texts && st.hasEta && t.cardVis),
+        eta: !!(theme && st.ready && st.texts && st.hasEta && t.tripVis),
         destination: !!(theme && st.hasDestination), lanes: !!(theme && st.hasLanes),
         source: oneOf(theme && st.turnSource, W.SOURCES),
         // The 0.1.0 sender accepts four families. Keep exact geometry for the wider full-height variant.
@@ -42,11 +42,12 @@ function reason(s, c) {
         if (s.phone === 0) return 'Нет подключения CarPlay';
         if (s.carplay === 0) return 'Сервис CarPlay недоступен';
         if (s.blocked) return 'Выбери «Вид карты» в BMW';
-        return s.cp === 0 ? 'CarPlay не ведёт по маршруту' : 'Нет признака активного маршрута';
+        return s.cp === 0 ? 'BMW не видит активного маршрута CarPlay' : 'Нет признака активного маршрута';
     }
     if (s.shown) return s.distance ? 'Подсказка передана на отрисовку' : 'Манёвр есть без расстояния';
     if (s.source !== 'none') return 'Манёвр есть, карточка скрыта';
     if (s.blocked) return 'Выбери «Вид карты» в BMW';
+    if (s.eta) return 'Есть время прибытия, манёвр не поступил';
     if (c.queryDecoded || c.clusterDecoded || c.shown) return 'Манёвры поступали, сейчас данных нет';
     if (c.queryUnknown) return 'Формат манёвра не распознан';
     if (c.queryEmpty) return 'BMW возвращает пустой список манёвров';
@@ -56,9 +57,34 @@ function reason(s, c) {
 }
 const DELIVERY = {
     ok: 'Доставлено', offline: 'Нет связи mgu-uplink', wait: 'Ожидание приёмника',
-    denied: 'Проверь код сеанса на сервере', failed: 'Сервер недоступен', tls: 'Проверь HTTPS',
+    denied: 'Передайте код сеанса для открытия приёма', failed: 'Сервер недоступен', tls: 'Проверь HTTPS',
     retry: 'Повтор отправки', invalid: 'Отчёт отклонён', uid: 'Сервис отправки не готов'
 };
+function readReceipt(file, report, runtime) {
+    let fd;
+    try {
+        if (runtime) {
+            const dir = fs.lstatSync(path.dirname(file));
+            if (!dir.isDirectory() || dir.isSymbolicLink() || dir.uid !== 0 ||
+                (process.platform !== 'win32' && (dir.mode & 0o022))) return null;
+        }
+        if (!fs.lstatSync(file).isFile()) return null;
+        fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        const info = fs.fstatSync(fd);
+        if (!info.isFile() || info.nlink !== 1 || info.size < 1 || info.size > 256) return null;
+        if (runtime && (info.uid !== 0 || (process.platform !== 'win32' && (info.mode & 0o022)))) return null;
+        const body = Buffer.alloc(info.size);
+        if (fs.readSync(fd, body, 0, info.size, 0) !== body.length) return null;
+        const a = JSON.parse(body.toString('utf8'));
+        if (!a || Object.keys(a).length !== 3 || !Number.isInteger(a.sec) || a.sec < 0 ||
+            a.sec > report.sec || report.sec - a.sec >= 30 ||
+            typeof a.state !== 'string' || !Object.prototype.hasOwnProperty.call(DELIVERY, a.state)) return null;
+        if (!runtime) return a.code === report.code ? a : null;
+        const digest = crypto.createHash('sha256').update(report.code + ':' + a.sec + ':' + a.state).digest('hex');
+        return a.digest === digest ? a : null;
+    } catch (e) { return null; }
+    finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch (e) { /* closed */ } } }
+}
 function remove(f) { if (f) { try { fs.unlinkSync(f); } catch (e) { /* absent */ } } }
 function endpoint() {
     try { return W.host(fs.readFileSync(W.CONFIG, 'utf8').trim()); } catch (e) { return ''; }
@@ -72,6 +98,7 @@ class Session {
         this.endpoint = opts.endpoint || endpoint;
         this.file = opts.dataDir && path.join(opts.dataDir, W.FILE);
         this.ack = opts.dataDir && path.join(opts.dataDir, W.STATUS);
+        this.runtimeAck = path.join(opts.runtimeDir || '/run/threeads-nav-d', 'receipt.json');
         this.running = this.remote = false;
         this.r = null;
         this.delivery = '';
@@ -89,10 +116,12 @@ class Session {
         this.r = { v: 1, build: '0.22.20', code: crypto.randomBytes(6).toString('hex'), sec: 0,
             counts: counts, current: null, lastRoute: null };
         this.running = true;
+        this.deliveredSec = null;
         this.remote = send;
         this.started = this.now();
         this.origin = this.mono();
         this.next = 0;
+        this.nextReceipt = 0;
         this.delivery = send ? 'Ожидание отправки' : 'Отчёт хранится до нового сеанса или перезапуска приложения';
         this.tick();
         if (this.running && !this.timer) {
@@ -131,20 +160,25 @@ class Session {
                 fs.writeFileSync(tmp, JSON.stringify(data), { flag: 'wx', mode: 0o600 });
                 fs.renameSync(tmp, file);
             }
-            if (sec % 3 === 0) this.delivery = this.receipt();
+            if (sec >= this.nextReceipt) {
+                this.delivery = this.receipt();
+                this.nextReceipt = sec + 3;
+            }
         } catch (e) {
             this.stop();
             if (!W.valid(r)) this.r = null;
             this.delivery = 'Не удалось записать отчёт';
         }
     }
-    receipt() {
-        try {
-            const a = JSON.parse(fs.readFileSync(this.ack, 'utf8'));
-            if (a.code === this.r.code && a.sec <= this.r.sec && this.r.sec - a.sec < 30 &&
-                Object.prototype.hasOwnProperty.call(DELIVERY, a.state)) return DELIVERY[a.state];
-        } catch (e) { /* sender has not acknowledged the current snapshot */ }
-        return this.r.sec < 30 ? 'Ожидание отправки' : 'Нет ответа от службы отправки';
+    receipt(final) {
+        const shared = readReceipt(this.runtimeAck, this.r, true);
+        const local = readReceipt(this.ack, this.r, false);
+        const latest = shared && (!local || shared.sec >= local.sec) ? shared : local;
+        if (latest && this.elapsed() - latest.sec < 30) {
+            if (latest.state === 'ok') this.deliveredSec = latest.sec;
+            return DELIVERY[latest.state];
+        }
+        return !final && this.r.sec < 30 ? 'Ожидание отправки' : 'Нет подтверждения от службы. Проверьте QR-отчёт';
     }
     stop() {
         if (!this.running) return;
@@ -152,6 +186,7 @@ class Session {
         this.timer = null;
         this.running = false;
         if (this.remote) {
+            this.delivery = this.receipt(true);
             remove(this.file);
             remove(this.file + '.tmp');
             remove(this.ack);
@@ -162,6 +197,7 @@ class Session {
         const r = this.r, c = r && r.counts;
         const prev = r && r.lastRoute && !r.current.route;
         return { running: this.running, remote: this.remote, host: this.host, delivery: this.delivery,
+            deliveredSec: this.deliveredSec,
             remaining: this.running ? W.SECONDS - r.sec : 0, code: r ? r.code : '',
             reason: r ? (prev ? 'Последний маршрут. ' : '') + reason(r.lastRoute || r.current, c) : 'Сеанс не запущен',
             info: r ? 'Из ' + c.samples + ' проверок    Карта ' + c.mapOpen + '    Маршрут ' + c.routing + '    Подсказка ' + c.shown : '' };

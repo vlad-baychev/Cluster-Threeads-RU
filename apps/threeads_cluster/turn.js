@@ -169,6 +169,40 @@ function destinationOf(v) {
     return out;
 }
 
+/** Keep the destination tied to one uninterrupted, unambiguous route. */
+function destinationTracker(directions, mono) {
+    let dest = null, generation, at;
+    return {
+        feed(v) {
+            dest = directions.routing() ? destinationOf(v) : null;
+            generation = directions.generation();
+            at = mono();
+        },
+        current(view) {
+            if (!dest) return null;
+            const age = mono() - at;
+            if (!directions.routing() || view.mismatch || generation !== directions.generation() ||
+                !Number.isFinite(age) || age < 0 || age > 120000) dest = null;
+            if (!dest || view.giveWay) return null;
+            if (dest.travelS == null) return dest;
+            const left = dest.travelS - age / 1000;
+            if (left <= 0) { dest = null; return null; }
+            return { travelS: left, distM: dest.distM };
+        },
+    };
+}
+
+/** Separate bottom row when the phone supplies a destination but no turn. */
+function arrivalRow(dest, now) {
+    if (!dest || !Number.isFinite(dest.travelS) || dest.travelS <= 0 || dest.travelS > MAX_TRAVEL_S) return null;
+    const d = dest.distM;
+    return {
+        eta: clockRO(now + dest.travelS * 1000),
+        left: I.quantity(lang, fmtLeft(dest.travelS)),
+        km: Number.isFinite(d) && d >= 0 && !(d < 50 && dest.travelS > 60) ? I.quantity(lang, fmtKm(d)) : '',
+    };
+}
+
 /** "26 min", "1 h 05" (like waze-on-cluster). */
 function fmtLeft(s) {
     if (s == null) return '';
@@ -268,4 +302,4 @@ function cardView(m, dest, now, width, roadW) {
     };
 }
 
-module.exports = { MODE, LANE_DIRS, LANES_MAX, laneWindow, lanesOf, arrowOf, clockRO, dateRO, bucharestOffset, setCarClock, setUnits, setLang, destinationOf, fmtLeft, fmtKm, ascii, clean, thai, fit, cardView };
+module.exports = { MODE, LANE_DIRS, LANES_MAX, laneWindow, lanesOf, arrowOf, clockRO, dateRO, bucharestOffset, setCarClock, setUnits, setLang, destinationOf, destinationTracker, arrivalRow, fmtLeft, fmtKm, ascii, clean, thai, fit, cardView };

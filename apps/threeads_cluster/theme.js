@@ -187,6 +187,7 @@ class Theme extends EventEmitter {
         });
         cr.on('disconnected', () => {
             this.setCameraLimit(null);
+            this.setTurn(null, null);
             // The client replays uniforms on the next connection, before any new host events.
             this.placement = null;
             this.hosting = null;
@@ -202,7 +203,7 @@ class Theme extends EventEmitter {
             this.emit('hosting', this.hosting);
         });
         cr.on('quarantine', (reason) => {
-            if (reason) this.setCameraLimit(null);
+            if (reason) { this.setCameraLimit(null); this.setTurn(null, null); }
             this.quarantine = reason || '';
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
             this.tick();
@@ -1126,19 +1127,24 @@ class Theme extends EventEmitter {
         if (!r) return null;
         const C = this.C, small = this.fonts.small;
         this.lastTurn = [m, dest];
-        const card = this.carSt || this.cardOff ? null : T.cardView(m, dest, this.now(), (s) => small.width(s, C.texts.road.em), C.texts.road.w);
+        const hidden = this.carSt || this.cardOff || this.quarantine;
+        const card = hidden ? null : T.cardView(m, dest, this.now(), (s) => small.width(s, C.texts.road.em), C.texts.road.w);
+        const row = card || (hidden ? null : T.arrivalRow(dest, this.now()));
         const sh = this.turnShown, vis = !!card;
-        const tl = card ? ['eta', 'left', 'km'].map((k) => card[k]).filter(Boolean).join('   ') : '';
+        const tl = row ? ['eta', 'left', 'km'].map((k) => row[k]).filter(Boolean).join('   ') : '';
         if (!!sh.etaShade !== !!tl) {
             sh.etaShade = !!tl;
             this._mapOptions(this.refs.bg, !!tl);
         }
         sh.visible = vis;
-        [r.arrow, r.trip].concat(Object.keys(r.texts).map((k) => r.texts[k])).forEach((ref) => this._vis(ref, vis));
+        if (row && sh.trip !== tl) { sh.trip = tl; this.cr.setText(r.trip, tl); }
+        this.tripVis = !!tl;
+        this._vis(r.trip, this.tripVis);
+        [r.arrow].concat(Object.keys(r.texts).map((k) => r.texts[k])).forEach((ref) => this._vis(ref, vis));
         this._vis(this.refs.shade, vis);   // 0.8.15: shade only under the card
         this.cardVis = !!vis; this._noPhoneVis();   // 0.8.17: the no-CarPlay text does not sit under the card
         this._strip(card);
-        if (!card) return null;
+        if (!card) return row;
         const a = card.arrow, ak = [a.mode, a.angle, a.side].join(',');
         if (ak !== sh.arrow) { sh.arrow = ak; this.cr.uniform(r.arrow, 'u_arrow', [a.mode, a.angle, a.side, 0]); }
         Object.keys(r.texts).forEach((k) => {
@@ -1146,7 +1152,6 @@ class Theme extends EventEmitter {
             sh.texts[k] = card[k];
             this.cr.setText(r.texts[k], card[k]);
         });
-        if (sh.trip !== tl) { sh.trip = tl; this.cr.setText(r.trip, tl); }
         this._center(card);
         return card;
     }

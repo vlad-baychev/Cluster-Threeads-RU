@@ -72,7 +72,7 @@ const B8 = {
     slant: { x: 1378, deg: 18, band: 11 },
     // the turn card (TURN_CARD), top left of the map; the arrival-time row aligned with the arrow (trip.x, Figma 30:2)
     // Keep the entire arrow below the curved hood and the street left of the camera.
-    turn: { x: 144, y: 136, w: 460, h: 112 },
+    turn: { x: 144, y: 136, w: 560, h: 112 },
     trip: { x: 78 },
     // 0.8.15: a shade under the turn card, only while the card is shown
     shade: { x: 20, y: 8, w: 700, h: 460, a: 0.83, withCard: true },
@@ -140,7 +140,7 @@ const TURN_CARD = {
     arrow: { x: 0, y: 0, w: 112, h: 112 },
     texts: {
         dist: { x: 138, y: 2, w: 300, em: 60, font: 'big', color: [1, 1, 1, 1] },
-        road: { x: 140, y: 76, w: 320, em: 32, font: 'small', color: [0.79, 0.82, 0.86, 1] },
+        road: { x: 140, y: 75, w: 420, em: 34, font: 'small', color: [0.97, 0.98, 1, 1] },
     },
     // arrival time, remaining time and km: one row at the bottom, same font and color (panel coordinates)
     trip: { x: 105, y: 657, w: 600, em: 40, font: 'small', color: [1, 1, 1, 1] },

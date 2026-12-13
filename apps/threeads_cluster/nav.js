@@ -100,10 +100,22 @@ function unionOf(e) {
     return { kind: keys[0], body: e[keys[0]] };
 }
 
-/** The street (or exit) name: the description's text pieces joined. '' when none. */
+/** Only this manoeuvre's description. BMW may send the route number as text inside a shield. */
 function roadOf(b) {
     const els = b && b.description && Array.isArray(b.description.elements) ? b.description.elements : [];
-    return els.map((x) => (x && typeof x.text === 'string' ? x.text : '')).filter((s) => s).join(' ').trim();
+    let road = '', slash = false, previous = '';
+    for (const el of els) {
+        if (!isObj(el)) continue;
+        if (el.spacer === 'SLASH' || el.spacer === 4) slash = true;
+        const label = typeof el.text === 'string' ? el.text : el.icon && el.icon.text;
+        if (typeof label !== 'string') continue;
+        const part = safeLog(label.replace(/[\r\n\t]+/g, ' '));
+        if (!part) continue;
+        if (part !== previous) road += (road ? (slash ? ' / ' : ' ') : '') + part;
+        previous = part;
+        slash = false;
+    }
+    return road;
 }
 
 /** Text safe for one log line or the HUD's fonts: no control characters, any space as a plain one. */
@@ -252,6 +264,11 @@ function activeFlag(value) {
     return value === true || value === 1 || value === '1' || value === 'true';
 }
 
+function guidanceFlag(value) {
+    if (activeFlag(value)) return true;
+    return value === false || value === 0 || value === '0' || value === 'false' ? false : null;
+}
+
 /** Only BMW's explicit Off and Assisted Driving View settings indicate this restriction. */
 function viewBlocked(v) {
     const type = v && v.statusNavigationDisplayType;
@@ -398,7 +415,8 @@ function mono() { const t = process.hrtime(); return t[0] * 1000 + t[1] / 1e6; }
  * now is a parameter everywhere so the tests can drive the clock.
  */
 function Tracker(metric) {
-    const route = { state: null, provider: null, carplay: false, aa: false, since: null, sureSince: -Infinity, resetAt: -Infinity, sureSeen: false };
+    let generation = 0;
+    const route = { state: null, provider: null, carplay: null, aa: null, since: null, sureSince: -Infinity, resetAt: -Infinity, sureSeen: false };
     let turn = null, turnAt = 0, dart = null, dartAt = 0, lanes = null, lanesAt = -Infinity, lastErr = null;
     let cluster = null, clusterAt = -Infinity;
     // the last readable turn (giving way counts from it), the last reply of any kind, the current turn's identity
@@ -430,7 +448,12 @@ function Tracker(metric) {
         turnKey = k;
     };
     /** Showing needs a route: once CarPlay / Android Auto / BMW said for certain, that; else the provider will do. */
-    const routing = () => (route.sureSeen ? routeSure(route) : routingOf(route));
+    const routing = () => {
+        // The flag can arrive before the provider. A cancelled phone route must not be reactivated by its name.
+        if (route.sureSeen || (route.provider === 'CAR_PLAY' && route.carplay === false) ||
+            (route.provider === 'ANDROID_AUTO' && route.aa === false)) return routeSure(route);
+        return routingOf(route);
+    };
     const reset = (now) => {
         turn = null; dart = null; cluster = null; lanes = null; lastErr = null;
         turnKey = ''; route.resetAt = now;
@@ -452,31 +475,34 @@ function Tracker(metric) {
                 if (metric) metric(next === undefined ? 'clusterOther' : next ? 'clusterDecoded' : 'clusterEmpty');
                 return;
             }
-            if (name === 'projectedGuidanceActive') v = activeFlag(v);
+            if (name === 'projectedGuidanceActive') {
+                v = guidanceFlag(v);
+                if (v === null) return;
+            }
             if (name === 'available') {
                 // a source gone: its route flags with it (the car may not send "not guiding" first)
                 if (v !== false) return;
                 if (src === 'carplay') route.carplay = false;
                 else if (src === 'androidauto') route.aa = false;
                 else if (src === 'guidance') { route.state = null; route.provider = null; dart = null; }
-            } else if (src === 'guidance' && name === 'guidanceState') route.state = v;
+            } else if (src === 'carplay' && name === 'entryButtonSetup' && (v === 0 || v === '0')) route.carplay = false;
+            else if (src === 'guidance' && name === 'guidanceState') route.state = v;
             // by name or number (the catalog's ProjectedModeGuidingProvider); something else kept as it came
             else if (src === 'guidance' && name === 'guidingProvider') route.provider = v === null || v === undefined ? null : enumOf('ProjectedModeGuidingProvider', v) || String(v);
             else if (name === 'projectedGuidanceActive') route[src === 'carplay' ? 'carplay' : 'aa'] = v === true;
             else if (name === 'conclusiveDart') { dart = decodeDart(v); dartAt = now; seen(dart, now); }
             else if (name === 'currentLaneGuiding') { lanes = decodeLanes(v); lanesAt = now; }
             if (routeSure(route)) route.sureSeen = true;
-            // the phone named as the provider says it isn't guiding (CarPlay can stay the provider after a cancel,
-            // also when Redline starts after it): its flag counts from now on, the provider alone no longer does
-            if (name === 'projectedGuidanceActive' && v === false && route.provider === (src === 'carplay' ? 'CAR_PLAY' : 'ANDROID_AUTO')) route.sureSeen = true;
             // giving way counts from when the route became certain, not from the provider (it may be set long before)
             if (routeSure(route) && !wasSure) route.sureSince = now;
             const is = routing();
             if (is && !was) route.since = now;
             // the route ended (or stopped being certain: the provider may stay CAR_PLAY after a cancel) or changed
             // hands: nothing old comes back, nor a reply asked for before it; giving way is over
-            if ((was && !is) || (wasSure && !routeSure(route)) || route.provider !== oldProvider ||
-                (was && oldGuide !== guide()) || mismatch !== phonesMismatch(route)) {
+            const changed = (was && !is) || (wasSure && !routeSure(route)) || route.provider !== oldProvider ||
+                (was && oldGuide !== guide()) || mismatch !== phonesMismatch(route);
+            if (changed || (is && !was)) generation++;
+            if (changed) {
                 reset(now);
                 // (sureSeen stays: a car that sends "guiding" flags always does, so the provider alone never counts again)
                 if (!is) { route.since = null; gaveWay = false; }
@@ -502,6 +528,7 @@ function Tracker(metric) {
         /** The query failed (timeout, refused): the old turn just goes stale. */
         failed(err) { lastErr = String(err); },
         routing: routing,
+        generation: () => generation,
         /** The next turn, with its lanes, or null. Phone turns first, then BMW's own. */
         current(now) {
             // BMW's own turn is only sent when it changes (standing at the lights it doesn't): fresh while its
@@ -613,7 +640,13 @@ function probe(ctx, note, tap, opts) {
     if (!ctx.signals || !ctx.signals.watch) { note('no signals here'); return { stop() {} }; }
     SOURCES.forEach((S) => {
         const handlers = {};
+        let revision = 0, connected = null;
         S.fields.forEach((f) => { handlers[f] = (v) => {
+            if (S.name === 'carplay') {
+                if (f === 'entryButtonSetup' && (v === 0 || v === '0' || Number(v) > 0)) connected = Number(v) > 0;
+                if (f === 'projectedGuidanceActive' && connected === false && activeFlag(v)) return;
+                revision++;
+            }
             if (!stopped && (S.name !== 'cluster' || want())) tapped(S.name, f, v);
         }; });
         Promise.resolve().then(() => ctx.signals.watch(S.iface, S.inst, handlers, null)).then((res) => {
@@ -623,9 +656,27 @@ function probe(ctx, note, tap, opts) {
             if (res.error) { note(S.name + ' not here: ' + String(res.error).slice(0, 200)); return; }
             note(S.name + ' connected' + (res.available ? ', available' : ', waiting for the provider'));
             // availability changes handed on (a source gone takes its route flags with it)
-            let was = res.available;
+            let was = res.available, ticks = 0, reading = false;
             if (!was) tapped(S.name, 'available', false);
-            const t = setInterval(() => { if (res.available !== was) { was = res.available; tapped(S.name, 'available', was); } }, 2000);
+            const t = setInterval(() => {
+                if (stopped) return;
+                if (res.available !== was) {
+                    was = res.available;
+                    revision++;
+                    if (!was) connected = false;
+                    tapped(S.name, 'available', was);
+                }
+                // Recover a missed route start/cancellation without forcing a route from a visible map.
+                // The kit reads on (re)connect. Poll only the active flag while this phone is connected.
+                if (S.name !== 'carplay' || !was || !connected || !want() || reading || !res.proxy ||
+                    typeof res.proxy.getValue !== 'function' || ++ticks % 3 !== 0) return;
+                const before = revision;
+                reading = true;
+                Promise.resolve().then(() => res.proxy.getValue('projectedGuidanceActive', 2000)).then((value) => {
+                    if (!stopped && res.available && before === revision && guidanceFlag(value) !== null)
+                        handlers.projectedGuidanceActive(value);
+                }).catch(() => {}).then(() => { reading = false; });
+            }, 2000);
             if (t.unref) t.unref();
             res.timer = t;
         }).catch((e) => { initial(S.name, false); note(S.name + ' error: ' + e); });
@@ -707,8 +758,10 @@ function start(ctx, log, opts) {
                 return;
             }
             if (name === 'available') availability(src, v);
+            else if (src === 'carplay' && name === 'entryButtonSetup' && (v === 0 || v === '0')) health.cp = -1;
             else if (src === 'carplay' && name === 'projectedGuidanceActive') {
-                health.cp = activeFlag(v) ? 1 : v === false || v === 0 || v === '0' || v === 'false' ? 0 : -1;
+                const flag = guidanceFlag(v);
+                health.cp = flag === null ? -1 : Number(flag);
             } else if (src === 'guidance' && name === 'guidingProvider') {
                 const p = enumOf('ProjectedModeGuidingProvider', v);
                 health.provider = v == null ? 'unknown' : p === 'CAR_PLAY' ? 'cp' : p === 'ANDROID_AUTO' ? 'aa' : p === 'NONE' ? 'none' : 'other';
@@ -731,6 +784,7 @@ function start(ctx, log, opts) {
             } catch (e) { return { show: null, giveWay: false }; }
         },
         routing: () => T.routing(),
+        generation: () => T.generation(),
         health: () => Object.assign({}, health),
         queryFailed: () => !!T.error(),
         stop() { P.stop(); },
