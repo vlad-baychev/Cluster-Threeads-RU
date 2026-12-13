@@ -466,13 +466,13 @@ test('bottom row in the theme: hidden without data, right-aligned at info.right,
     assert.ok(cr.layers.get(r.mid[0]).opts.visible && cr.layers.get(r.mid[0]).text === '611 km');
     th.setValues(50, 2180);
     th.setCons(7.43);
-    assert.deepStrictEqual([it.text, cr.layers.get(r.post).text], ['2.2', '7.4 l']);
+    assert.deepStrictEqual([it.opts.visible, cr.layers.get(r.post).text], [false, '7.4 l']);
     const k0 = cr.msgs.length;
     th.setCons(7.41);
     assert.strictEqual(cr.msgs.length, k0, 'only on change');
     th.setRange(null); th.setCons(null); now += 1000; th.setValues(50, null);
     [r.text, r.post].concat(r.mid).forEach((ref) => assert.strictEqual(cr.layers.get(ref).opts.visible, false, 'hidden without data'));
-    assert.strictEqual(L.bottomText(null, 3950, null), '4.0');
+    assert.strictEqual(L.bottomText(null, 3950, null), '');
     assert.strictEqual(L.bottomText(452, null, 12.06), '452 km   12.1 l');
     assert.strictEqual(L.bottomText(null, null, null, null), '');
 });
@@ -586,7 +586,7 @@ test('0.12.0 units: metric unchanged; UK / US: mph, miles, mpg, psi, deg F; the 
     const cr = new FakeCR(), th = new Theme(cr, { units: 'us', now: () => now }).build(), r = th.refs.info;
     const txt = (ref) => cr.layers.get(ref).text, K = L.B8.info, f = realArt.turnFonts().small;
     now += 1000; th.setValues(100, 2200); th.setCons(7.4); th.setTank(52); th.setRange(611);
-    assert.deepStrictEqual([txt(r.text), txt(r.mid[0]), txt(r.post)], ['2.2', '380 mi', '52%  32 mpg']);
+    assert.deepStrictEqual([cr.layers.get(r.text).opts.visible, txt(r.mid[0]), txt(r.post)], [false, '380 mi', '52%  32 mpg']);
     const row = L.bottomText(999, 2200, 99, 100, { dist: 'mi', cons: 'mpg' });
     assert.ok(K.right - f.width(row, K.em) >= 1450, 'the longest bottom row stays right of x 1450: ' + (K.right - f.width(row, K.em)));
     th.setRange(70);
@@ -615,12 +615,12 @@ test('0.10.0: the clock follows the car (the offset the cluster shows); Romanian
     } finally { T.setCarClock(null); }
 });
 
-test('0.7.0 (Figma): rpm as a line under the speed, date and time, "-2 °C", green oil, bottom row with rpm first', () => {
+test('0.7.0 (Figma): rpm as a line under the speed, date and time, "-2 °C", green oil, range first in the bottom row', () => {
     const T = require('../apps/threeads_cluster/turn');
     assert.strictEqual(T.dateRO(Date.UTC(2026, 11, 8, 11, 30)), 'Tuesday, 08.12.2026 13:30');
     assert.strictEqual(T.dateRO(Date.UTC(2026, 6, 4, 21, 5)), 'Sunday, 05.07.2026 00:05', 'summer time, after midnight');
-    assert.strictEqual(L.bottomText(611, 2200, 7.4), '2.2   611 km   7.4 l');
-    assert.strictEqual(L.bottomText(611, 2200, 7.4, 51.6), '2.2   611 km  52%   7.4 l', '0.8.6: tank next to the range');
+    assert.strictEqual(L.bottomText(611, 2200, 7.4), '611 km   7.4 l');
+    assert.strictEqual(L.bottomText(611, 2200, 7.4, 51.6), '611 km  52%   7.4 l', '0.8.6: tank next to the range');
     assert.strictEqual(L.bottomText(null, null, null, 40), '40%');
     const fw = realArt.turnFonts().small, vb8 = L.B8;
     assert.ok(fw.width(L.bottomText(1050, 2200, 12.4, 100), vb8.info.em) <= vb8.info.right - (vb8.free.x + vb8.free.w), 'the longest bottom row does not enter the free BMW area');
@@ -757,7 +757,7 @@ test('0.8.14: range yellow below 100 km, red below 50, rest of the row white, sa
     const xr = (ref) => cr.layers.get(ref).opts.x + cr.layers.get(ref).opts.w;
     now += 1000; th.setValues(50, 2200); th.setCons(7.4); th.setTank(52); th.setRange(611);
     assert.deepStrictEqual(r.mid.map(vis), [true, false, false]);
-    assert.deepStrictEqual([txt(r.text), txt(r.mid[0]), txt(r.post)], ['2.2', '611 km', '52%   7.4 l']);
+    assert.deepStrictEqual([cr.layers.get(r.text).opts.visible, txt(r.mid[0]), txt(r.post)], [false, '611 km', '52%   7.4 l']);
     assert.strictEqual(xr(r.post), K.right);
     assert.strictEqual(xr(r.mid[0]), Math.round(K.right - f.width('  52%   7.4 l', f.px(K.em) * f.size / f.line)));
     th.setRange(86);
@@ -769,7 +769,7 @@ test('0.8.14: range yellow below 100 km, red below 50, rest of the row white, sa
     assert.deepStrictEqual(cr.layers.get(r.mid[2]).opts.color, K.rangeWarn.red);
     th.setRange(null);
     assert.deepStrictEqual(r.mid.map(vis), [false, false, false]);
-    assert.strictEqual(txt(r.text), '2.2   52%   7.4 l');
+    assert.strictEqual(txt(r.text), '52%   7.4 l');
     assert.strictEqual(xr(r.text), K.right);
 });
 test('0.8.15: shadow centered on the turn card, only when the card is shown', () => {

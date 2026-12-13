@@ -45,21 +45,33 @@ function exercise(units) {
         const row = [r.text].concat(r.mid, r.post).map((id) => cr.layers.get(id))
             .filter((l) => l.opts.visible).map((l) => bounds(cr, l));
         assert.deepStrictEqual(row.map((part) => part.text.replace(/ +/g, ' ')), expected);
-        assert.deepStrictEqual(row.map((part) => part.color), [K.color, color || K.color, K.color]);
+        assert.deepStrictEqual(row.map((part) => part.color), [color || K.color, K.color]);
         assert.ok(row[0].left >= 1450, expected.join(' ') + ' enters the BMW gear area at x=' + row[0].left);
-        assert.ok(row[0].right < row[1].left && row[1].right < row[2].left, 'values run together');
+        assert.ok(row[0].right < row[1].left, 'values run together');
         return row;
     }
     try {
         if (units === 'metric') {
-            const photo = () => check(700, 217, 33, 14.2, ['0.7', '217 км', '33% 14.2 л']);
+            const photo = () => check(700, 217, 33, 14.2, ['217 км', '33% 14.2 л']);
             const initial = photo();
-            check(2200, 1050, 100, 12.4, ['2.2', '1050 км', '100% 12.4 л']);
-            check(2200, 99, 100, 12.4, ['2.2', '99 км', '100% 12.4 л'], K.rangeWarn.yellow);
-            check(2200, 49, 100, 12.4, ['2.2', '49 км', '100% 12.4 л'], K.rangeWarn.red);
+            th.setEngineNumbers(true, 94, 1820);
+            const exact = cr.layers.get(th.refs.engineNumbers.rpm);
+            assert.ok(exact.opts.visible && exact.text === '1820 об/мин');
+            const trip = () => check(1820, 357, 68, 10.2, ['357 км', '68% 10.2 л']);
+            const withDigits = trip();
+            th.setEngineNumbers(false);
+            assert.ok(!exact.opts.visible);
+            assert.deepStrictEqual(trip(), withDigits);
+            now += 1000;
+            const prev = th.bot.parts;
+            th.setValues(75, 4300);
+            assert.strictEqual(th.bot.parts, prev, 'RPM updates never reflow the range and fuel row');
+            check(2200, 1050, 100, 12.4, ['1050 км', '100% 12.4 л']);
+            check(2200, 99, 100, 12.4, ['99 км', '100% 12.4 л'], K.rangeWarn.yellow);
+            check(2200, 49, 100, 12.4, ['49 км', '100% 12.4 л'], K.rangeWarn.red);
             assert.deepStrictEqual(photo(), initial, 'normal spacing and color return after the long row');
         } else {
-            check(2200, 1690, 100, 2, ['2.2', '1050 mi', units === 'us' ? '100% 118 mpg' : '100% 141 mpg']);
+            check(2200, 1690, 100, 2, ['1050 mi', units === 'us' ? '100% 118 mpg' : '100% 141 mpg']);
         }
     } finally { th.stop(); }
 }
