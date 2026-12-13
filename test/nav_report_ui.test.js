@@ -158,3 +158,19 @@ test('the QR sheet encodes the compact report, independent of the app log', () =
     assert.strictEqual(pages[0].toString(), 'Threeads NAV ' + app.version + ' 1/1\n' + REPORT);
     assert.deepStrictEqual(f.starts, [false]);
 });
+
+test('lane counters appear on both menus and consent keeps its privacy notice', () => {
+    const n = fixture(false, HOST), g = fixture(true, HOST);
+    const line = 'Полосы    Сообщений 23    Распознано 2    В списках 1    Кадров с полосами 4';
+    for (const f of [n, g]) Object.assign(f.s, { code: '123456abcdef', laneInfo: line, info: 'Карта 3/3    Полосы 2' });
+    n.visible(true);
+    g.draw();
+    assert.ok(n.cells.NAV_NOTE.includes(line) && g.lines.includes(line));
+    n.clicks.BTN_NAV_RESULT();
+    assert.ok(n.cells.NAV_NOTE.includes(n.s.info) && n.cells.NAV_NOTE.includes(line));
+    n.clicks.BTN_NAV_SEND();
+    g.tap(1);
+    g.draw();
+    assert.ok(!n.cells.NAV_NOTE.includes(line) && !g.lines.includes(line));
+    assert.ok(n.cells.NAV_REASON.includes('Без VIN') && g.lines.includes('Без VIN'));
+});

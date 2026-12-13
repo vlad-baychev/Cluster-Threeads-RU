@@ -39,7 +39,7 @@ assert.strictEqual(client.view('route').show.src, 'events');
 emit('androidauto', 'projectedGuidanceActive', 1);
 emit('cluster', 'viewsChanged', cluster([entry]));
 assert.strictEqual(client.view('route').mismatch, true);
-assert.deepStrictEqual(codes, ['clusterIgnored', 'queryStale', 'clusterOther', 'clusterEmpty', 'clusterDecoded',
+assert.deepStrictEqual(codes, ['clusterIgnored', 'queryStale', 'cpActive', 'clusterOther', 'clusterEmpty', 'clusterDecoded',
     'queryFailed', 'queryError', 'queryNoView', 'queryEmpty', 'queryUnknown', 'queryUnknown', 'queryDecoded',
     'clusterIgnored'].map((name) => [name]));
 console.log('ok only fixed outcome codes, failed observers cannot block a turn or restore conflicting guidance');

@@ -92,12 +92,15 @@ assert.strictEqual(cr.msgs.length, before);
 const sample = R.capture({ ready: true, texts: true, hasEta: true, hasDestination: true },
     theme, { provider: 'cp', cp: 1, carplay: 1, cluster: 1, guidance: 1 }, true, true, false);
 const counts = {};
-W.COUNTS.forEach((k) => { counts[k] = 0; });
+W.LEGACY_COUNTS.forEach((k) => { counts[k] = 0; });
 counts.eta = counts.samples = counts.routing = 1;
 assert(W.valid({ v: 1, build: '0.22.20', code: '000000000000', sec: 1, counts, current: sample, lastRoute: sample }));
+const expanded = Object.assign({}, counts);
+W.COUNTS.forEach((k) => { if (!Object.prototype.hasOwnProperty.call(expanded, k)) expanded[k] = 0; });
+assert(W.valid({ v: 2, build: '0.22.25', code: '000000000000', sec: 1, counts: expanded, current: sample, lastRoute: sample }));
 assert(sample.eta && sample.destination && !sample.shown && !sample.distance);
 assert(R.reason(sample, { queryEmpty: 1 }).includes('прибытия'));
-console.log('ok CarPlay 1.7 km, expired and empty events keep only the bottom row, v1 reports distinguish ETA');
+console.log('ok CarPlay 1.7 km, expired and empty events keep only the bottom row, v1 and v2 reports distinguish ETA');
 
 theme.setCardOff(true);
 assert(!visible(r.trip) && !theme.tripVis && !theme.cardVis);
