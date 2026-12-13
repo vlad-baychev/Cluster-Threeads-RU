@@ -1,10 +1,10 @@
 {
   "id": "threeads-nav-d",
   "kind": "tool",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "title": "Threeads RU — диагностика навигации",
-  "description": "Отправка технических статусов только на 15 минут после подтверждения в Threeads RU. Без VIN, адресов и карты. Нужен mgu-uplink.",
+  "description": "Отправка счётчиков полос и статусов CarPlay на 15 минут после подтверждения в Threeads RU. Без VIN, адресов и карты. Нужен mgu-uplink.",
   "requires": {
     "mgu-deploy": "0.7.0",
     "mgu-python": "1.0.2"
