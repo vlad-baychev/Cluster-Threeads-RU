@@ -33,6 +33,7 @@ const J = require('./jpeg');
 const RF = require('./radio_find');
 const { Warn } = require('./warn');
 const Doors = require('./doors');
+const Standstill = require('./standstill');
 const { Trip } = require('./trip');
 const { Telemetry } = require('./telemetry');
 const I = require('./i18n');
@@ -92,7 +93,7 @@ function engine(ctx) {
         const st = { on: false, ready: false, texts: false, cuts: false, map: '', quarantine: '', card: 'no route',
             destKeys: '', speed: null, rpm: null, err: '', consAvg: null, consRaw: '', range: undefined, ext: null, oil: null,
             bc: 0, bcN: 0, inst: null, tank: null, tyres: null, target: null, avgSpeed: null };
-        let cr = null, theme = null, timer = null;
+        let cr = null, theme = null, timer = null, standstill = null;
 
         // car values: always read (even with the theme off), so the screen shows that they arrive
         // temperatures (B6): oil (CDS, with speed and rpm) and outside (EnvironmentalInformation, sent only
@@ -610,8 +611,10 @@ function engine(ctx) {
             st.on = true; st.err = ''; st.map = ''; st.quarantine = '';
             st.conflict = st.hasDistance = st.hasEta = st.hasLanes = st.hasDestination = false;
             st.turnSource = 'none';
+            const states = Standstill.observe(ctx.signals, nav.mono);
+            standstill = states;
             cr.on('ready', () => { st.ready = true; st.texts = !!cr.texts; st.cuts = !!cr.cuts; log.info('cluster-render: connected (text ' + st.texts + ', cutout ' + st.cuts + ')'); render(); });
-            cr.on('disconnected', () => { bmw.stop(); limits.hide(); reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
+            cr.on('disconnected', () => { states.reset(); bmw.stop(); limits.hide(); reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
             cr.on('refused', (op, ref, reason) => {
                 reports.metric('renderRefused');
                 log.warn('cluster-render refused ' + op + ' (' + ref + '): ' + reason);
@@ -620,7 +623,7 @@ function engine(ctx) {
             theme.on('hosting', (h) => { st.map = theme.open ? 'in panel' : h.state; render(); });
             // 0.22.4: in the log too (issue #1: whether the window opened could not be told from a QR log)
             theme.on('window', (open) => { st.map = open ? 'in panel' : 'gone'; log.info('map window: ' + (open ? 'open' : 'closed')); render(); });
-            theme.on('quarantine', (r) => { bmw.stop(); limits.hide(); st.quarantine = r; render(); });
+            theme.on('quarantine', (r) => { states.reset(); bmw.stop(); limits.hide(); st.quarantine = r; render(); });
             cr.connect();
             let n = 0;
             timer = setInterval(() => {
@@ -630,6 +633,8 @@ function engine(ctx) {
                 if (drive === false && st.drive !== false) limits = new CameraLimit();
                 if (drive !== st.drive) { st.drive = drive; log.info('car state: ' + cond + (drive === false ? ' (map closed)' : '')); }
                 refreshLimit(drive);
+                if (drive === false || !st.ready || !st.texts || st.quarantine) states.reset();
+                theme.setStandstill(states.current());
                 trip.ready(drive, Date.now());
                 if (drive === false) theme.setTrip(trip.last ? { km: trip.last.km, min: trip.last.min, cons: st.consAvg } : null);
                 // 0.20.4: engine off, the map stays until a door opens (the user: "only when I open the door"); then the
@@ -671,6 +676,7 @@ function engine(ctx) {
             bmw.stop();
             limits.hide();
             clearInterval(timer); timer = null;
+            if (standstill) { standstill.stop(); standstill = null; }
             try { theme.stop(); } catch (e) { log.warn('stop: ' + e); }
             theme = null; cr = null;
             st.on = false; st.ready = false; st.map = '';

@@ -138,12 +138,22 @@ function distOf(b) {
     return { dist: d, unit: u, uk: unitName === 'MILE_UK' || unitName === 'YARD' };
 }
 
-/** About how far, in metres, from the car's own text ('0,5' km = 500 m); null if it can't be read. */
+/** Metres reported by a numeric field, excluding absent values and sentinels. */
+function distanceM(v) {
+    if (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v.trim())) v = Number(v);
+    return Number.isFinite(v) && v >= 0 && v < 5e6 ? v : null;
+}
+
+/** Convert the displayed quantity with its declared unit. rawDistance is not a metre count. */
 function metres(m) {
-    if (!m || !m.dist || !m.unit) return null;
-    // "1,234" and "1 234" (thousands) are 1234, "1,5" (a decimal comma) is 1.5
-    const t = String(m.dist).trim(), v = parseFloat(/^\d{1,3}([, ]\d{3})+$/.test(t) ? t.replace(/[, ]/g, '') : t.replace(',', '.'));
-    return isFinite(v) ? v * UNIT_M[m.unit] : null;
+    if (!m || str(m.dist) === null || !Object.prototype.hasOwnProperty.call(UNIT_M, m.unit)) return null;
+    let t = safeLog(m.dist);
+    if (m.unit === 'km') t = t.replace(/\s*км$/i, '');
+    if (m.unit === 'm') t = t.replace(/\s*м$/i, '');
+    // Preserve the kit's thousands convention, but reject mixed text instead of parsing a numeric prefix.
+    if (/^\d{1,3}([, ]\d{3})+$/.test(t)) t = t.replace(/[, ]/g, '');
+    if (!/^\d+(?:[.,]\d+)?$/.test(t)) return null;
+    return distanceM(Number(t.replace(',', '.')) * UNIT_M[m.unit]);
 }
 
 /*
@@ -166,9 +176,8 @@ function decodeEvent(e) {
     if (!u) return null;
     const b = u.body, d = distOf(b);
     if (SKIP[u.kind]) return null;
-    const dtd = Number(b.distanceToDestination);
     const m = { kind: null, dir: null, geom: null, exit: null, exitAngle: null, side: null, flag: null, stop: null, dist: d.dist, unit: d.unit, uk: d.uk, road: roadOf(b), unreliable: b.unreliable === true,
-        dtd: isFinite(dtd) && dtd >= 0 ? dtd : null };
+        dtd: distanceM(b.distanceToDestination) };
     switch (u.kind) {
     case 'intersection':
         m.kind = 'turn'; m.dir = enumOf('TurnDirection', b.direction) || 'NONE'; m.geom = geomOf(b);
@@ -854,4 +863,4 @@ function start(ctx, log, opts) {
     };
 }
 
-module.exports = { start, probe, mono, Tracker, activeFlag, viewBlocked, decodeEvent, decodeEvents, decodeLanes, decodeDart, thenOf, staleThen, straightOn, metres, describe, routingOf, STALE_MS, GIVE_WAY_MS, THEN_M };
+module.exports = { start, probe, mono, Tracker, activeFlag, viewBlocked, decodeEvent, decodeEvents, decodeLanes, decodeDart, thenOf, staleThen, straightOn, distanceM, distOf, metres, describe, routingOf, STALE_MS, GIVE_WAY_MS, THEN_M };

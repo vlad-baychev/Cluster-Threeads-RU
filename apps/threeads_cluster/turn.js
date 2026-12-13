@@ -10,8 +10,7 @@
  *   - time left: Guidance.finalDestinationInfo.travelTime (seconds; 0xffffffff = no route), the same source as
  *     waze-on-cluster's card (src/arrival.h). WE compute the arrival time: Romanian time + time left, so we don't
  *     depend on the phone's time zone (CarPlay sometimes sends the time in UTC, see arrival.h).
- *   - km left: the distance from finalDestinationInfo if present (field name not confirmed on the X5), otherwise
- *     distanceToDestination from the next turn (approximate). To be confirmed in the car.
+ *   - km left: the final destination update or, as an estimate, both legs via the upcoming event.
  *
  * The street goes through clean() (0.21.0: the cluster font is Noto, with diacritics and Thai) and is shortened with "..." to the card width.
  *
@@ -137,6 +136,7 @@ function clockRO(ms) {
 
 // 0.17.0: the language of the words drawn (setting "Language", i18n.js)
 const I = require('./i18n');
+const nav = require('./nav');
 let lang = 'en';
 function setLang(l) { lang = I.of(l); }
 /** "Monday, 08.12.2026 13:30" in the car's time at time ms. */
@@ -149,24 +149,44 @@ function dateRO(ms) {
 /* ---------- Guidance.finalDestinationInfo ---------- */
 const MAX_TRAVEL_S = 4 * 24 * 3600;    // like arrival.h: more than a few days is not a believable value
 const NONE_U32 = 4294967295;
-/**
- * { travelS, distM } from finalDestinationInfo (the structure as signals.watch gives it); nulls where unknown.
- * travelTime in seconds (no route: 0xffffffff). Distance: the first numeric field among the distance-named ones
- * (metres), if believable. (The exact name on the X5 comes from the log: main.js writes the keys once, no values.)
- */
+function plausible(m, travelS) {
+    return Number.isFinite(m) && m >= 0 && m < 5e6 && !(m < 50 && travelS > 60);
+}
+
+/** finalDestinationInfo on G05 carries a distance with a unit and a separate Double. */
 function destinationOf(v) {
     const out = { travelS: null, distM: null };
     if (!v || typeof v !== 'object') return out;
-    const t = Number(v.travelTime);
-    if (isFinite(t) && t > 0 && t <= MAX_TRAVEL_S && t !== NONE_U32) out.travelS = t;
-    ['distance', 'remainingDistance', 'distanceToDestination'].some((k) => {
-        let d = v[k];
+    const t = typeof v.travelTime === 'string' ? Number(v.travelTime) : v.travelTime;
+    if (t === NONE_U32) return out;
+    if (Number.isFinite(t) && t > 0 && t <= MAX_TRAVEL_S) out.travelS = t;
+    const candidates = [nav.metres(nav.distOf(v)), v.distanceFromCurrentToFinalDestination,
+        v.distance, v.remainingDistance, v.distanceToDestination];
+    for (let d of candidates) {
         if (d && typeof d === 'object') d = d.value !== undefined ? d.value : d.distance;
-        d = Number(d);
-        if (isFinite(d) && d >= 0 && d < 5e6 && d !== NONE_U32) { out.distM = d; return true; }
-        return false;
-    });
+        d = nav.distanceM(d);
+        if (plausible(d, out.travelS) && (d !== 0 || out.travelS !== null)) {
+            out.distM = d;
+            break;
+        }
+    }
     return out;
+}
+
+/** In the CarPlay recording, distanceToDestination stays fixed as the car approaches
+ * the same turn. It measures the leg AFTER that turn, not the current route total. */
+function remainingM(m, d) {
+    if (plausible(d.distM, d.travelS)) return d.distM;
+    if (m.unreliable) return null;
+    const toEvent = nav.metres(m), after = nav.distanceM(m.dtd);
+    let total = null;
+    if (m.kind === 'destination' && m.flag !== false) {
+        // Older, unflagged destination objects can carry the total in dtd.
+        total = m.flag == null && after > 0 ? after : toEvent;
+    } else if (toEvent !== null && after > 0) {
+        total = toEvent + after;
+    }
+    return plausible(total, d.travelS) ? total : null;
 }
 
 /** Keep the destination tied to one uninterrupted, unambiguous route. */
@@ -199,7 +219,7 @@ function arrivalRow(dest, now) {
     return {
         eta: clockRO(now + dest.travelS * 1000),
         left: I.quantity(lang, fmtLeft(dest.travelS)),
-        km: Number.isFinite(d) && d >= 0 && !(d < 50 && dest.travelS > 60) ? I.quantity(lang, fmtKm(d)) : '',
+        km: plausible(d, dest.travelS) ? I.quantity(lang, fmtKm(d)) : '',
     };
 }
 
@@ -283,12 +303,7 @@ function cardView(m, dest, now, width, roadW) {
     let road = clean(m.road || '');
     if (m.kind === 'roundabout' && m.exit) road = thai(I.tr(lang, 'Exit ')) + m.exit + (road ? ' - ' + road : '');
     if (m.kind === 'destination') road = road || thai(m.flag === false ? I.tr(lang, 'Stop') + (m.stop ? ' ' + m.stop : '') : I.tr(lang, 'Destination'));
-    // 0.8.35: in the car (09.12.2026) finalDestinationInfo gave 0 m with 9 min left (after a recalculation): 0 with more
-    // than a minute to go is not believable. Then the manoeuvre's distance to destination, then (when the manoeuvre is
-    // the destination itself) its own distance; otherwise nothing, not "0 m"
-    const sure = (x) => typeof x === 'number' && x >= 0 && !(x < 50 && d.travelS > 60);
-    const own = m.kind === 'destination' && m.dist ? Number(String(m.dist).replace(',', '.')) * ({ km: 1000, m: 1 }[m.unit] || NaN) : null;
-    const distM = [d.distM, m.dtd, own].filter(sure)[0];
+    const distM = remainingM(m, d);
     return {
         arrow: arrowOf(m),
         dist: dist,

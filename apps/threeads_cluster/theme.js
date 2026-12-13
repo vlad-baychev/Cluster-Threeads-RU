@@ -173,6 +173,7 @@ class Theme extends EventEmitter {
         this._buildBc();
         this._buildNoPhone();
         this._buildWarn();
+        this._buildStandstill();
 
         cr.on('layer', (ref, state) => {
             if (ref !== backing) return;
@@ -186,6 +187,7 @@ class Theme extends EventEmitter {
             this.tick();
         });
         cr.on('disconnected', () => {
+            this.setStandstill(null);
             this.setCameraLimit(null);
             this.setTurn(null, null);
             // The client replays uniforms on the next connection, before any new host events.
@@ -203,7 +205,7 @@ class Theme extends EventEmitter {
             this.emit('hosting', this.hosting);
         });
         cr.on('quarantine', (reason) => {
-            if (reason) { this.setCameraLimit(null); this.setTurn(null, null); }
+            if (reason) { this.setStandstill(null); this.setCameraLimit(null); this.setTurn(null, null); }
             this.quarantine = reason || '';
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
             this.tick();
@@ -444,6 +446,40 @@ class Theme extends EventEmitter {
         }
         ['red', 'yellow', 'white', 'dim', 'more'].forEach((k) => vis(k, !!now[k]));
         this.warnShown = now;
+    }
+
+    // B8: between the Check Control row and the stock mode/gear cutout.
+    _buildStandstill() {
+        const fr = this._fonts();
+        if (!fr) return;
+        const h = this.fonts.small.px(26), right = this.v.warn.right;
+        const label = (x, w, text, color) => this.cr.text({ target: 'panel', klass: 'overlay', z: 2,
+            x, y: Math.round(631 - h / 2), w, h, font: fr.small, size: h, color,
+            align: 'right', max: 24, visible: false, text });
+        const ru = this.lang === 'ru';
+        this.refs.standstill = {
+            ready: label(right - 290, 290, ru ? 'AUTO H   ВКЛ' : 'AUTO H   ON', [1, 1, 1, 1]),
+            holding: label(right - 290, 290, ru ? 'AUTO H   УДЕРЖАНИЕ' : 'AUTO H   HOLD', [0.26, 1, 0.49, 1]),
+            parking: label(right - 365, 60, '(P)', [1, 0.23, 0.18, 1]),
+        };
+        this.holdVisible = { ready: false, holding: false, parking: false };
+    }
+
+    setStandstill(state) {
+        const refs = this.refs.standstill;
+        if (!refs) return;
+        if (this.quarantine || this.carSt) state = null;
+        const auto = state && state.auto;
+        const show = (k, on) => {
+            if (!refs[k] || this.holdVisible[k] === on) return;
+            this.cr.set(refs[k], { visible: on });
+            this.holdVisible[k] = on;
+        };
+        // Hide the previous state first, including on loss of the provider.
+        if (auto !== 'holding') show('holding', false);
+        show('ready', auto === 'ready');
+        if (auto === 'holding') show('holding', true);
+        show('parking', !!state && state.parking === true);
     }
 
     _buildNoPhone() {
