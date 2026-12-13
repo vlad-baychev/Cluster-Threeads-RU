@@ -63,6 +63,13 @@ class FakeCR extends EventEmitter {
         this._msg(m);
         return ref;
     }
+    textStyle(ref, opts) {
+        const l = this.layers.get(ref);
+        if (!l || l.kind !== 'text') return false;
+        Object.assign(l.opts, opts);
+        this._msg(Object.assign({ op: 'text', ref }, opts));
+        return true;
+    }
     setText(ref, text) {
         const l = this.layers.get(ref);
         if (!l || l.kind !== 'text' || Buffer.byteLength(String(text)) > 1024) return false;

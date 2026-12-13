@@ -87,6 +87,7 @@ function engine(ctx) {
         };
         // 0.17.0: the language of the texts (setting "Language", i18n.js)
         const lang = () => I.of(settings.get('lang'));
+        const classic = () => MapControls.isClassic(settings);
         const tr = (x) => I.tr(lang(), x);
         const readable = (x) => lang() === 'ru' ? T.clean(I.status('ru', x)) : T.ascii(x);
         const quantity = (x) => I.quantity(lang(), x);
@@ -600,10 +601,14 @@ function engine(ctx) {
             if (theme) return;
             try {
                 cr = new ClusterRender(ctx.spec.id, SOCKET);
-                const mapSize = settings.get('mapsize');
-                theme = new Theme(cr, { log: log, units: settings.get('units') || 'metric', pressure: settings.get('pressure'),
-                    lang: lang(), car: carPic(), mapSize: mapSize, mapPosition: settings.get(L.mapPositionKey(mapSize)),
-                    turnPosition: settings.get('turnPosition') }).build();
+                const opts = { log: log, units: settings.get('units') || 'metric', pressure: settings.get('pressure'),
+                    lang: lang(), car: carPic(), classic: classic() };
+                if (!opts.classic) {
+                    opts.mapSize = settings.get('mapsize');
+                    opts.mapPosition = settings.get(L.mapPositionKey(opts.mapSize));
+                    opts.turnPosition = settings.get('turnPosition');
+                }
+                theme = new Theme(cr, opts).build();
                 theme.setCons(st.consAvg);
                 theme.setRange(st.range == null ? null : st.range);
                 theme.setTank(st.tank);
@@ -708,11 +713,16 @@ function engine(ctx) {
         if (ctx.onPanic) ctx.onPanic((on) => { hudPanic = on; if (on) { reports.stop(); stopTheme(); if (hud) hud.hide(); } });
 
         // Recreate the host and mask together when the map rectangle changes.
-        const themeKey = () => [settings.get('units'), settings.get('pressure'), lang(), settings.get('mapsize'), settings.get('turnPosition')].join('|');
+        function themeKey() {
+            const fixed = classic();
+            const keys = [settings.get('units'), settings.get('pressure'), lang(), fixed];
+            if (!fixed) keys.push(settings.get('mapsize'), settings.get('turnPosition'));
+            return keys.join('|');
+        }
         let lastKey = themeKey();
         settings.onChange((key) => {
             if (MapControls.isPositionKey(key)) {
-                if (theme && key === L.mapPositionKey(settings.get('mapsize'))) theme.setMapPosition(settings.get(key));
+                if (theme && !classic() && key === L.mapPositionKey(settings.get('mapsize'))) theme.setMapPosition(settings.get(key));
                 return;
             }
             hudSettings();
@@ -896,7 +906,7 @@ function engine(ctx) {
             const cv = screen.canvas(W, H).clear(t.bg);
             const ok = '#45c46b', warn = '#e5b83a', bad = '#e5534b';
             if (consent() === 'ask') { consentPage(cv, t); await ui.image('MAIN_GFX', cv); return; }
-            cv.text(tr('Cluster theme'), 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
+            cv.text(tr(classic() ? 'Classic' : 'Cluster theme'), 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
             const cam = cameraStatus(), assist = lateral.status(lang() === 'ru');
             const detail = (msg, y) => cv.text(msg, W * 0.59, y, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
             if (cam) detail(cam, assist ? 45 : 67);

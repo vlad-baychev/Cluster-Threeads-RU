@@ -22,6 +22,7 @@
  */
 const EventEmitter = require('events');
 const L = require('./layout');
+const Classic = require('./classic');
 const S = require('./shaders');
 const T = require('./turn');
 const M = require('./media');
@@ -77,9 +78,10 @@ class Theme extends EventEmitter {
         T.setLang(this.lang);
         this.tr = (s) => T.thai(I.tr(this.lang, s));   // 0.21.0: Thai marks placed (turn.thai)
         this.mapSize = o.mapSize;
-        this.v = U.labels(L.mapLayout(this.mapSize, o.mapPosition, o.turnPosition), this.u);
+        this.classic = o.classic === true;
+        this.v = U.labels(this.classic ? Classic.layout(L.B8) : L.mapLayout(this.mapSize, o.mapPosition, o.turnPosition), this.u);
         this.mapHost = L.hostOpts(this.v);
-        this.C = L.turnCard(this.v);
+        this.C = this.classic ? Classic.turnCard(L.TURN_CARD) : L.turnCard(this.v);
         this.art = o.art || require('./art');
         this.log = o.log || { info() {}, warn() {} };
         this.now = o.now || Date.now;
@@ -87,7 +89,7 @@ class Theme extends EventEmitter {
         this.open = false;
         this.placement = null;
         // 0.19.0: the car picture (car.js): what to show, what is shown, whether the start entry played
-        this.car = o.car || null;
+        this.car = this.classic ? null : o.car || null;
         this.carSt = null;
         this.carDone = false;
         this.timers = o.timers !== false;
@@ -103,11 +105,11 @@ class Theme extends EventEmitter {
     build() {
         // Cover the union of every video position, including unused rows. The
         // anchor and mask stay still while the phone image moves under them.
-        const cr = this.cr, v = this.v, m = L.B8.map;
+        const cr = this.cr, v = this.v, m = this.classic ? v.map : L.B8.map;
         // A normal (non-exclusive) anchor would put the map *under* this image.
         // At the minimum stack position the anchor leaves the theme, HUD and alerts above it.
         const backing = cr.image({ target: 'panel', klass: 'ambient', z: -1000, exclusive: true,
-            x: m.x, y: m.y, w: L.MAP_RIGHT - m.x, h: m.h, iw: 4, ih: 4, fps: 1 });
+            x: m.x, y: m.y, w: this.classic ? m.w : L.MAP_RIGHT - m.x, h: m.h, iw: 4, ih: 4, fps: 1 });
         this.refs.backing = backing;
         cr.pixels(backing, null, Buffer.alloc(64, Buffer.from([11, 15, 21, 255])));
         const atlas = this.art.digitAtlas();
@@ -153,15 +155,16 @@ class Theme extends EventEmitter {
             });
             if (g.idle && this._fonts()) {
                 const I = g.idle, h = this.fonts.small.px(I.em);
-                const size = this.lang === 'ru' ? this.fonts.small.px(54) : h;
+                const size = !this.classic && this.lang === 'ru' ? this.fonts.small.px(54) : h;
                 r.idle = cr.text({ target: 'panel', klass: 'overlay', z: 2, x: I.x, y: I.y, w: I.w, h: h, font: this._fonts().small,
-                    size, color: I.color, align: 'right', max: 16, text: this.tr(I.text), visible: false });
+                    size, color: I.color, align: this.classic ? 'center' : 'right', max: 16, text: this.tr(I.text), visible: false });
             }
             this.refs[k] = r;
             this._gauge(k, null);
         });
 
-        {
+        if (this.classic) this.refs.shade = Classic.shade(cr, v.shade);
+        else {
             const sd = v.shade;
             this.refs.shade = cr.effect({ target: 'panel', klass: 'overlay', z: 0, x: sd.x, y: sd.y, w: sd.w, h: sd.h, fs: S.SHADE_FS,
                 visible: !sd.withCard });
@@ -171,7 +174,8 @@ class Theme extends EventEmitter {
         this._buildTurn();
         this._buildBottom();
         this._buildTemps();
-        this._buildRpmBar();
+        if (this.classic) Classic.build(this);
+        else this._buildRpmBar();
         this._buildClock(); this._clock();
         this._buildBc();
         this._buildNoPhone();
@@ -190,6 +194,10 @@ class Theme extends EventEmitter {
             this.tick();
         });
         cr.on('disconnected', () => {
+            if (this.classic) {
+                this.pending = { speed: null, rpm: null }; this._flush();
+                this.setTank(null); this.setTemps(null, null);
+            }
             this.setLateral(null);
             this.setCockpit(null);
             this.setEngineNumbers(false);
@@ -211,6 +219,10 @@ class Theme extends EventEmitter {
             this.emit('hosting', this.hosting);
         });
         cr.on('quarantine', (reason) => {
+            if (this.classic && reason) {
+                this.pending = { speed: null, rpm: null }; this._flush();
+                this.setTank(null); this.setTemps(null, null);
+            }
             if (reason) { this.setCockpit(null); this.setEngineNumbers(false); this.setLateral(null); this.setStandstill(null); this.setCameraLimit(null); this.setTurn(null, null); }
             this.quarantine = reason || '';
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
@@ -250,7 +262,7 @@ class Theme extends EventEmitter {
         if (this.bcState) { this.bcState.cons = avg; this._bcTexts(); }
     }
 
-    /** The bottom-right row (rpm in thousands, range, tank, average consumption), right-aligned, in the font and color
+    /** The bottom-right row (range, tank, average consumption), right-aligned, in the font and color
      *  of the left row (ETA, time and km remaining). */
     _buildBottom() {
         const fr = this._fonts();
@@ -261,10 +273,10 @@ class Theme extends EventEmitter {
         const h = f.px(this.u.cons === 'mpg' ? K.em - 2 : K.em);
         const mk = (color) => this.cr.text({ target: 'panel', klass: 'overlay', z: 2, x: left, y: K.y, w: K.right - left, h: h,
             font: fr.small, size: h, color: color || K.color, align: 'right', max: 48, text: '', visible: false });
-        // 0.8.14: what comes before the range, the range and what follows it in their own layers (right-aligned, side by
+        // Fallback when the range is unknown, or range and tank/consumption (right-aligned, side by
         // side); the range in three layers (white, yellow, red), only the matching one is visible (no color change on a layer)
         this.refs.info = { text: mk(), mid: [mk(), mk(K.rangeWarn.yellow), mk(K.rangeWarn.red)], post: mk() };
-        this.bot = { range: null, rpm: null, cons: null, tank: null, text: '', parts: null, warn: null,
+        this.bot = { range: null, cons: null, tank: null, text: '', parts: null, warn: null,
             left: left, em: h * f.size / f.line };
     }
 
@@ -272,41 +284,46 @@ class Theme extends EventEmitter {
     _bottomSplit(p, warn) {
         const r = this.refs.info, b = this.bot, K = this.v.info, f = this.fonts.small;
         const old = b.parts || { pre: '', mid: '', post: '', warn: 0 }, wd = (s) => (s ? f.width(s, b.em) : 0);
-        if (wd(p.pre + p.preSep + p.mid + p.postSep + p.post) > K.right - b.left) {
+        if (wd(p.pre + p.mid + p.postSep + p.post) > K.right - b.left) {
             // Tighten gaps for long readings, without losing values or range colour.
-            p.preSep = p.preSep && ' ';
             p.postSep = p.postSep && ' ';
             p.pre = p.pre.replace(/  +/g, ' ');
             p.post = p.post.replace(/  +/g, ' ');
         }
-        const midR = K.right - wd(p.post) - wd(p.postSep), preR = midR - wd(p.mid) - wd(p.preSep);
+        const midR = K.right - wd(p.post) - wd(p.postSep);
         const set = (ref, t, was, right, key) => {
             if ((t !== '') !== (was !== '')) this.cr.set(ref, { visible: t !== '' });
             if (t && t !== was) this.cr.setText(ref, t);
             const width = Math.max(1, Math.round(right) - b.left);
             if (t && b[key] !== width) { b[key] = width; this.cr.set(ref, { w: width }); }
         };
-        set(r.text, p.pre, old.pre, p.mid ? preR : K.right, 'wPre');
+        set(r.text, p.pre, old.pre, K.right, 'wPre');
         r.mid.forEach((ref, i) => set(ref, i === warn ? p.mid : '', i === old.warn ? old.mid : '', midR, 'wMid' + i));
         set(r.post, p.post, old.post, K.right, 'wPost');
         b.parts = { pre: p.pre, mid: p.mid, post: p.post, warn: warn };
     }
 
-    /** The bottom row text from what was received (o = { range | rpm | cons }); sends only on change. */
+    /** The bottom row text from what was received (o = { range | tank | cons }); sends only on change. */
     _bottom(o) {
         const r = this.refs.info, b = this.bot;
         if (!r) return;
         Object.keys(o).forEach((k) => { b[k] = o[k]; });
         const u = this.u, ru = U.dist(b.range, u), cu = U.cons(b.cons, u), un = { dist: this.tr(u.dist), cons: this.tr(u.cons) };
-        const t = L.bottomText(ru, b.rpm, cu, b.tank, un);
+        const t = L.bottomText(ru, null, cu, b.tank, un);
         const w = L.rangeWarn(b.range);
         if (t === b.text && w === b.warn) return;
         b.text = t; b.warn = w;
-        this._bottomSplit(L.bottomParts(ru, b.rpm, cu, b.tank, un), w);
+        this._bottomSplit(L.bottomParts(ru, null, cu, b.tank, un), w);
     }
 
     /** Fuel tank (percent, null = unknown): next to the range, on the bottom row. */
-    setTank(pct) { this._bottom({ tank: pct == null ? null : pct }); }
+    setTank(pct) {
+        if (this.classic) {
+            if (this.quarantine || !Number.isFinite(pct) || pct < 0 || pct > 100) pct = null;
+            Classic.auxiliary(this, 'speed', pct);
+        }
+        this._bottom({ tank: pct == null ? null : pct });
+    }
 
     /** Remaining range (km, null = unknown). Sends only on change. */
     setRange(km) {
@@ -324,11 +341,13 @@ class Theme extends EventEmitter {
             refs.ext = cr.text({ target: 'panel', klass: 'overlay', z: 2, x: E.right - E.w, y: E.y, w: E.w, h: h,
                 font: fr.small, size: h, color: E.color, align: 'right', max: 8, text: '', visible: false });
         }
-        refs.oil = cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: O.x, y: O.y, w: O.w, h: O.h,
+        if (!this.classic) {
+            refs.oil = cr.effect({ target: 'panel', klass: 'overlay', z: 2, x: O.x, y: O.y, w: O.w, h: O.h,
             fs: S.BAR_FS, visible: false });
-        cr.uniform(refs.oil, 'u_size', [O.w, O.h]);
-        cr.uniform(refs.oil, 'u_val', [0, 0, 0, 0]);
-        cr.uniform(refs.oil, 'u_color', [0.31, 0.64, 1, 1]);
+            cr.uniform(refs.oil, 'u_size', [O.w, O.h]);
+            cr.uniform(refs.oil, 'u_val', [0, 0, 0, 0]);
+            cr.uniform(refs.oil, 'u_color', [0.31, 0.64, 1, 1]);
+        }
         this.refs.temps = refs;
         this.tempShown = { ext: '', oil: '' };
     }
@@ -343,6 +362,7 @@ class Theme extends EventEmitter {
             if (t) this.cr.setText(r.ext, t);
             sh.ext = t;
         }
+        if (this.classic) return Classic.auxiliary(this, 'rpm', this.quarantine ? null : oil);
         const b = L.oilBar(oil, this.v.temps.oil), k = b.known ? Math.round(b.frac * 200) + ':' + b.color.join(',') : '';
         if (k !== sh.oil) {
             if ((k !== '') !== (sh.oil !== '')) this.cr.set(r.oil, { visible: k !== '' });
@@ -384,7 +404,7 @@ class Theme extends EventEmitter {
 
     _clock() {
         if (!this.refs.clock) return;
-        const t = T.dateRO(this.now());
+        const date = T.dateRO(this.now()), t = this.classic ? date.slice(-5) : date;
         if (t === this.clockShown) return;
         this.clockShown = t;
         this.cr.setText(this.refs.clock, t);
@@ -429,6 +449,7 @@ class Theme extends EventEmitter {
     /** 0.9.0: which warning is shown (warn.js view(): null or { level, text, fresh, more }). */
     setWarn(w) {
         this.warnIn = w || null;
+        if (this.classic) Classic.media(this);
         // 0.20.1: an open door is written under the car while the engine is off, not here too
         if (w && w.door && this.carSt && this.carSt.mode === 'stopped') w = w.more ? w.cc || null : null;
         const r = this.refs.warn;
@@ -465,9 +486,9 @@ class Theme extends EventEmitter {
         const id = JSON.stringify(value);
         if (id === this.coKeys[key]) return;
         if (!ref) {
-            const b = CockpitArt.boxes[key];
+            const src = CockpitArt.boxes[key], b = this.classic ? Classic.boxes[key] : src;
             ref = cr.image({ target: 'panel', klass: 'overlay', z: 6, x: b[0], y: b[1],
-                w: b[2], h: b[3], iw: b[2] * 2, ih: b[3] * 2, sampling: 'bilinear', visible: false });
+                w: b[2], h: b[3], iw: src[2] * 2, ih: src[3] * 2, sampling: 'bilinear', visible: false });
             if (!ref) return;
             refs[key] = ref;
         }
@@ -513,7 +534,11 @@ class Theme extends EventEmitter {
             if (!refs[key]) {
                 const f = this._fonts();
                 if (!f) return;
-                const h = this.fonts.small.px(24);
+                if (this.classic) {
+                    x = key === 'rpm' ? 51 : 1692;
+                    y = 620; w = 155;
+                }
+                const h = this.fonts.small.px(this.classic ? 21 : 24);
                 refs[key] = this.cr.text({ target: 'panel', klass: 'overlay', z: 2, x, y, w, h,
                     font: f.small, align: 'right', size: h, max: 22, color: [0.9, 0.94, 1, 1], text: '', visible: false });
                 if (!refs[key]) return;
@@ -529,7 +554,7 @@ class Theme extends EventEmitter {
     }
 
     setLateral(value) {
-        const cr = this.cr, b = LateralArt.box;
+        const cr = this.cr, b = this.classic ? { x: 652, y: 118, w: 168, h: 52 } : LateralArt.box;
         let ref = this.refs.lateral;
         if (!value || this.quarantine || this.carSt) {
             if (ref && this.lateralKey) cr.set(ref, { visible: false });
@@ -541,7 +566,7 @@ class Theme extends EventEmitter {
         if (key === this.lateralKey) return;
         if (!ref) {
             ref = cr.image({ target: 'panel', klass: 'overlay', z: 6, x: b.x, y: b.y, w: b.w, h: b.h,
-                iw: b.w * 2, ih: b.h * 2, sampling: 'bilinear', visible: false });
+                iw: LateralArt.box.w * 2, ih: LateralArt.box.h * 2, sampling: 'bilinear', visible: false });
             if (!ref) return;
             this.refs.lateral = ref;
         }
@@ -557,15 +582,15 @@ class Theme extends EventEmitter {
     _buildStandstill() {
         const fr = this._fonts();
         if (!fr) return;
-        const h = this.fonts.small.px(26), right = this.v.warn.right;
+        const h = this.fonts.small.px(this.classic ? 23 : 26), right = this.classic ? 878 : this.v.warn.right;
         const label = (x, w, text, color) => this.cr.text({ target: 'panel', klass: 'overlay', z: 2,
-            x, y: Math.round(631 - h / 2), w, h, font: fr.small, size: h, color,
+            x, y: Math.round((this.classic ? 626 : 631) - h / 2), w, h, font: fr.small, size: h, color,
             align: 'right', max: 24, visible: false, text });
-        const ru = this.lang === 'ru';
+        const ru = this.lang === 'ru', autoW = this.classic ? 232 : 290;
         this.refs.standstill = {
-            ready: label(right - 290, 290, ru ? 'AUTO H   ВКЛ' : 'AUTO H   ON', [1, 1, 1, 1]),
-            holding: label(right - 290, 290, ru ? 'AUTO H   УДЕРЖАНИЕ' : 'AUTO H   HOLD', [0.26, 1, 0.49, 1]),
-            parking: label(right - 365, 60, '(P)', [1, 0.23, 0.18, 1]),
+            ready: label(right - autoW, autoW, ru ? 'AUTO H   ВКЛ' : 'AUTO H   ON', [1, 1, 1, 1]),
+            holding: label(right - autoW, autoW, ru ? 'AUTO H   УДЕРЖАНИЕ' : 'AUTO H   HOLD', [0.26, 1, 0.49, 1]),
+            parking: label(right - (this.classic ? 292 : 365), 60, '(P)', [1, 0.23, 0.18, 1]),
         };
         this.holdVisible = { ready: false, holding: false, parking: false };
     }
@@ -591,8 +616,9 @@ class Theme extends EventEmitter {
         const fr = this._fonts();
         if (!fr) return;
         const P = this.v.noPhone, h = this.fonts.small.px(P.em);
+        const msg = this.classic && this.lang === 'ru' ? 'Подключите телефон' : this.tr(P.text);
         this.refs.noPhone = this.cr.text({ target: 'panel', klass: 'overlay', z: 2, x: P.x, y: P.y, w: P.w, h: h,
-            font: fr.small, size: h, color: P.color, align: 'center', max: 48, text: this.tr(P.text), visible: false });
+            font: fr.small, size: h, color: P.color, align: 'center', max: 48, text: msg, visible: false });
     }
 
     /**
@@ -603,11 +629,12 @@ class Theme extends EventEmitter {
         const was = this.phone;
         this.phone = on === undefined || on === null ? undefined : !!on;
         if (this.phone === was) return;
+        if (this.classic) this._turnAgain();
         this._noPhoneVis();
         this.tick();
     }
 
-    _noPhoneVis() { if (this.refs.noPhone) this._vis(this.refs.noPhone, this.phone === false && this.ready !== false && !this.cardVis); }
+    _noPhoneVis() { if (this.refs.noPhone) this._vis(this.refs.noPhone, this.phone === false && this.ready !== false && !this.cardVis && !this.bcCentered); }
 
     /**
      * 0.8.36: car ready to drive (VehicleCondition 8 / 10; true / false; undefined = unknown, as before). After the engine
@@ -618,6 +645,7 @@ class Theme extends EventEmitter {
         const was = this.ready;
         this.ready = on === undefined || on === null ? undefined : !!on;
         if (this.ready === was) return;
+        if (this.classic) this._turnAgain();
         this._noPhoneVis();
         this._carReady();
         if (!this.car) this._tripText();
@@ -626,6 +654,7 @@ class Theme extends EventEmitter {
 
     /** 0.19.0: the car picture to show (car.js pick(), or null: none). */
     setCar(pic) {
+        if (this.classic) return;
         if (pic === this.car || (pic && this.car && pic.code === this.car.code)) return;
         if (this.carSt) this._carDrop();
         this.car = pic || null;
@@ -705,14 +734,15 @@ class Theme extends EventEmitter {
      * (the user: "asta sa ramana", 11.12.2026). An open door stays on the warning row.
      */
     _tripAlone() {
-        const txt = this.ready === false && this.trip ? this._tripLine(this.trip) : '';
+        const txt = !this.bcCentered && this.ready === false && this.trip ? this._tripLine(this.trip) : '';
         const fr = this._fonts();
         if (!fr) return;
         if (!txt) { if (this.tripRef) this.cr.set(this.tripRef, { visible: false }); return; }
         if (!this.tripRef) {
-            const win = this.v.map, h = this.fonts.small.px(30), y = Math.round(win.y + (win.h - h) / 2);
-            const r = L.slantX(this.v, win.y + win.h / 2);
-            this.tripRef = this.cr.text({ target: 'panel', klass: 'overlay', z: 1, x: win.x + 40, y: y, w: r - win.x - 80, h: h,
+            const win = this.v.map, h = this.fonts.small.px(this.classic ? 23 : 30), y = Math.round(win.y + (win.h - h) / 2);
+            const r = this.classic ? win.x + win.w : L.slantX(this.v, win.y + win.h / 2);
+            const pad = this.classic ? 110 : 40;
+            this.tripRef = this.cr.text({ target: 'panel', klass: 'overlay', z: 1, x: win.x + pad, y: y, w: r - win.x - 2 * pad, h: h,
                 font: fr.small, size: h, color: [0.62, 0.65, 0.7, 1], align: 'center', max: 64, text: txt });
         } else {
             this.cr.setText(this.tripRef, txt);
@@ -881,6 +911,7 @@ class Theme extends EventEmitter {
 
     /** What is playing: { show, title, radio } (media.metaOf); null = nothing. */
     setMedia(m) {
+        if (this.classic) { this.classicTrack = m; Classic.media(this); return; }
         if (!this.v.media) return;
         const show = !!(m && m.show && m.title);
         if (!show && !this.refs.media) return;
@@ -992,7 +1023,7 @@ class Theme extends EventEmitter {
         // 0.15.0: its image (~400 KB of pixels) is sent on the first press (setBc), not at startup
         r.card = null;
         // wheel dots (FS, FD, SS, SD): BAR_FS discs; the car seen from above = an image sent once
-        r.dots = B.dots.map((d) => this._bar(d[0], d[1], 10, 10, 6, [0.6, 0.6, 0.6, 1]));
+        r.dots = this.classic ? [] : B.dots.map((d) => this._bar(d[0], d[1], 10, 10, 6, [0.6, 0.6, 0.6, 1]));
         // 0.9.1 (public repo): the car outline drawn by us (art.carOutline, as in 0.8.1), not a photo; centered in its place
         const K = B.car, CW = 64, CH = 130;
         r.car = cr.image({ target: 'panel', klass: 'overlay', z: 6, x: K.x + (K.w - CW) / 2, y: K.y + (K.h - CH) / 2, w: CW, h: CH, iw: CW, ih: CH, fps: 1, visible: false });
@@ -1013,7 +1044,7 @@ class Theme extends EventEmitter {
         if (fr) {
             TX.forEach((e) => {
                 const h = this.fonts[e[7]].px(e[5]);
-                r.t[e[0]][e[1]] = cr.text({ target: 'panel', klass: 'overlay', z: 7, x: e[2] - e[4] / 2, y: e[3], w: e[4], h: h,
+                r.t[e[0]][e[1]] = cr.text({ target: 'panel', klass: 'overlay', z: 7, x: e[2] - e[4] / 2 + C.x - 1051, y: e[3] + C.y - 224, w: e[4], h: h,
                     font: fr[e[7]], size: h, color: e[6], align: 'center', max: 16, text: e[8], visible: false });
             });
         }
@@ -1048,6 +1079,11 @@ class Theme extends EventEmitter {
         if (mode === b.mode) return;
         const old = b.mode;
         b.mode = mode;
+        if (this.classic) {
+            this.bcCentered = mode === 1 || mode === 2 || mode === 4;
+            this.tick(); this._turnAgain(); this._noPhoneVis(); this._tripAlone();
+            Classic.media(this);
+        }
         this._mediaVis();
         if (mode === 4 || old === 4) this.setCockpit(this.cockpitView);
         const card = mode === 1 || mode === 2, was = old === 1 || old === 2;
@@ -1153,7 +1189,14 @@ class Theme extends EventEmitter {
             if (ty.join() !== b.ty) {
                 b.ty = ty.join();
                 const C = [[0.6, 0.6, 0.6, 1], [0.53, 0.84, 0.52, 1], [1, 0.78, 0, 1], [0.9, 0.25, 0.2, 1]];
-                ty.forEach((k, i) => this.cr.uniform(r.dots[i], 'u_color', C[k]));
+                // In Classic the four tyre values carry their own colours. This
+                // keeps four layer slots free even after all BC pages were used.
+                ty.forEach((k, i) => {
+                    if (this.classic) {
+                        const ref = r.t[1][['fl','fr','rl','rr'][i]];
+                        if (ref) this.cr.textStyle(ref, { color: C[k] });
+                    } else this.cr.uniform(r.dots[i], 'u_color', C[k]);
+                });
             }
         }
     }
@@ -1178,7 +1221,7 @@ class Theme extends EventEmitter {
         {
             const P = C.trip, h = fonts[P.font].px(P.em);
             refs.trip = cr.text({ target: 'panel', klass: 'overlay', z: 2, x: P.x, y: P.y, w: P.w, h: h,
-                font: refs['font_' + P.font], size: h, color: P.color, align: 'left', max: 48, text: '', visible: false });
+                font: refs['font_' + P.font], size: h, color: P.color, align: this.classic ? 'center' : 'left', max: 48, text: '', visible: false });
         }
         // the row below the card: background, lanes, "then" + small arrow + distance
         const St = C.strip, Th = St.then, y = R.y + St.y, small = fonts.small;
@@ -1268,8 +1311,9 @@ class Theme extends EventEmitter {
         const r = this.refs.turn;
         if (!r) return null;
         const C = this.C, small = this.fonts.small;
-        this.lastTurn = [m, dest];
-        const hidden = this.carSt || this.cardOff || this.quarantine;
+        this.lastTurn = this.classic && (this.phone === false || this.ready === false) ? null : [m, dest];
+        const hidden = this.carSt || this.cardOff || this.quarantine || this.bcCentered ||
+            (this.classic && (this.phone === false || this.ready === false));
         const card = hidden ? null : T.cardView(m, dest, this.now(), (s) => small.width(s, C.texts.road.em), C.texts.road.w);
         const row = card || (hidden ? null : T.arrivalRow(dest, this.now()));
         const sh = this.turnShown, vis = !!card;
@@ -1302,7 +1346,7 @@ class Theme extends EventEmitter {
      * starts at R.x. Sends only the changed positions. */
     _turnCx(card) {
         const R = this.v.turn, C = this.C, T = C.texts;
-        if (!card) return R.x + R.w / 2;
+        if (!card || this.classic) return R.x + R.w / 2;
         const wd = (k) => (card[k] ? this.fonts[T[k].font].width(card[k], T[k].em) : 0);
         const w1 = T.dist.x + Math.max(wd('dist'), wd('road'));
         const row = ['eta', 'left', 'km'].filter((k) => card[k] && T[k]);
@@ -1331,6 +1375,14 @@ class Theme extends EventEmitter {
 
     // A native-sized feed can end before the fixed diagonal, especially after panning.
     _mapOptions(bg, eta) {
+        if (this.classic) {
+            if (this.fadeTop === undefined) {
+                this.fadeTop = 0;
+                this.cr.uniform(bg, 'u_gap', [0, 0]);
+                this.cr.uniform(bg, 'u_opt', [0, 0, 0, 0]);
+            }
+            return;
+        }
         const m = this.mapHost, right = Math.min(L.MAP_RIGHT, m.x + m.w);
         const top = m.y, bottom = L.PANEL.h - m.y - m.h;
         if (top !== this.fadeTop || bottom !== this.fadeBottom) {
@@ -1345,6 +1397,7 @@ class Theme extends EventEmitter {
     /** Move only the video. The service keeps ownership on a placement change
      * and may not repeat 'hosting' until that ownership actually changes. */
     setMapPosition(value) {
+        if (this.classic) return;
         const next = L.mapPosition(this.mapSize, value), p = this.v.mapPosition;
         if (p.x === next.x && p.y === next.y) return;
         this.v.mapPosition = next;
@@ -1369,7 +1422,7 @@ class Theme extends EventEmitter {
 
     /** A placement can outlive the stream. Never leave an unprotected hole while the host changes. */
     tick() {
-        const want = !this.carSt && this.phone !== false && this.ready !== false && !this.quarantine &&
+        const want = !this.bcCentered && !this.carSt && this.phone !== false && this.ready !== false && !this.quarantine &&
             this.backingShown && this.mapIn && !!this.hosting && this.hosting.state === 'live';
         if (want !== this.open) {
             this.open = want;
@@ -1400,6 +1453,12 @@ class Theme extends EventEmitter {
         const p = this.pending;
         this.pending = null;
         this.lastSend = this.now();
+        if (this.classic) {
+            if (this.quarantine || !Number.isFinite(p.speed) || p.speed < 0) p.speed = null;
+            if (this.quarantine || !Number.isFinite(p.rpm) || p.rpm < 0) p.rpm = null;
+            Classic.update(this, 'speed', p.speed);
+            Classic.update(this, 'rpm', p.rpm);
+        }
         this._gauge('speed', p.speed);
         this._gauge('rpm', p.rpm);
     }
@@ -1429,7 +1488,6 @@ class Theme extends EventEmitter {
             r.labels.forEach((lb) => this.cr.set(lb, { visible: !idle }));
         }
         if (r.num) this._text(r.num, idle ? '' : w.txt, g.num.align);
-        if (k === 'rpm') this._bottom({ rpm: w.known ? value : null });
         return true;
     }
 
@@ -1445,15 +1503,27 @@ class Theme extends EventEmitter {
      */
     showSign(key) {
         const imgs = this.signImgs || (this.signImgs = require('./sign_img'));
-        const im = imgs[key];
+        const ban = key === 'no_passing';
+        const im = ban ? { w: 2 * SIGN.w, h: 2 * SIGN.h } : imgs[key];
         if (!im) return;
         if (!this.refs.signs) this.refs.signs = {};
-        let ref = this.refs.signs[key];
+        const pos = this.classic ? Classic.sign : SIGN;
+        // Reuse the two image sizes in Classic even over a long journey.
+        const slot = ban ? 'signBan' : 'signRoad';
+        let ref = this.classic ? this.refs[slot] : this.refs.signs[key];
         if (!ref) {
-            ref = this.cr.image({ target: 'panel', klass: 'overlay', z: 6, x: SIGN.x, y: SIGN.y, w: SIGN.w, h: SIGN.h,
-                iw: im.w, ih: im.h, fps: 1, visible: false });
-            this.cr.pixels(ref, null, require('zlib').inflateSync(Buffer.from(im.d, 'base64')));
+            const opt = { target: 'panel', klass: 'overlay', z: 6, x: pos.x, y: pos.y, w: pos.w, h: pos.h,
+                iw: im.w, ih: im.h, fps: this.classic ? 5 : 1, visible: false };
+            if (ban || this.classic) opt.sampling = 'bilinear';
+            ref = this.cr.image(opt);
+            if (!ref) return;
+            if (this.classic) this.refs[slot] = ref;
+        }
+        if (this.refs.signs[key] !== ref || (this.classic && this[slot] !== key)) {
+            const data = ban ? CockpitArt.noPassSign(im.w) : require('zlib').inflateSync(Buffer.from(im.d, 'base64'));
+            if (!this.cr.pixels(ref, null, data)) return;
             this.refs.signs[key] = ref;
+            if (this.classic) this[slot] = key;
         }
         if (this.sign && this.sign.key !== key && this.sign.lit) this.cr.set(this.refs.signs[this.sign.key], { visible: false });
         if (this.refs.cockpit) this._cockpitLayer('ban', null);
@@ -1476,8 +1546,8 @@ class Theme extends EventEmitter {
         this.cameraLimit = null;
         if (!n) return;
         if (!ref) {
-            ref = this.cr.image({ target: 'panel', klass: 'overlay', z: 6, x: 1458, y: 148,
-                w: 120, h: 130, iw: 240, ih: 260, sampling: 'bilinear', visible: false });
+            ref = this.cr.image({ target: 'panel', klass: 'overlay', z: 6, x: this.classic ? 1133 : 1458, y: this.classic ? 350 : 148,
+                w: this.classic ? 76 : 120, h: this.classic ? 82 : 130, iw: 240, ih: 260, sampling: 'bilinear', visible: false });
             if (!ref) return;
             this.refs.cameraLimit = ref;
         }

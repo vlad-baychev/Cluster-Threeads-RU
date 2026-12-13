@@ -59,7 +59,7 @@ function srcCrop(w, h, biasY, biasX) {
 /*
  * The layout (B8, the last of the variants tried in the car: A...B7 are in x5-termene's history and docs/journal.md).
  * Map on the left, cut by a slanted edge with the M stripes; on the right, on black: outside and oil temperature,
- * the speed with the rpm line under it, date and time, the car's warning, the bottom row (rpm, range, tank,
+ * the speed with the rpm line under it, date and time, the car's warning, the bottom row (range, tank,
  * consumption). The BMW strip at the bottom is covered except the `free` zone (mode and P): covering it there makes the
  * cluster draw a black square over the speed (in-car tests 0.5.2-0.7.4).
  */
@@ -329,34 +329,21 @@ function fmtCons(avg, cur) {
     return cur == null ? f(avg) : f(avg) + ' / ' + f(cur);
 }
 
-/** The bottom row on the right: "2.2   611 km  52%   7.4 l" (rpm in thousands with one decimal, range, tank, average
- *  consumption); what is missing is skipped, '' if all are missing. No gear or mode: the car shows them right there. */
+/** Range, tank level and average consumption. Keep the legacy positional slot for callers. */
 function bottomText(range, rpm, cons, tank, units) {
     const p = bottomParts(range, rpm, cons, tank, units);
-    return p.mid ? p.pre + p.preSep + p.mid + p.postSep + p.post : p.pre;
+    return p.mid ? p.mid + p.postSep + p.post : p.pre;
 }
 
-/**
- * 0.8.14: the bottom row in three pieces, so the range ("126 km") can have its own color: { pre, preSep, mid, postSep, post }.
- * No range: all the text in `pre`, the rest ''. Separators are kept apart (no spaces at the ends of the texts).
- */
-function bottomParts(range, rpm, cons, tank, units) {
-    const un = units || { dist: 'km', cons: 'l' };   // 0.12.0: already converted (units.js); these are the labels
-    const before = [], after = [], r = rpm != null ? (Math.round(rpm / 100) / 10).toFixed(1) : null;
-    // 0.12.0: mpg is longer than "l": whole mpg and tighter spaces, so the row still ends right of x 1450 (the free zone)
-    const mpg = un.cons === 'mpg';
-    const sep = mpg ? '  ' : '   ';
-    if (r != null) before.push(r);
-    // 0.8.6: tank percentage next to the range ("611 km  52%"); without range, on its own
-    const tk = tank != null ? Math.round(tank) + '%' : null;
+/** Keep range separate for low-fuel colours. With no range use the single right-aligned layer. */
+function bottomParts(range, _rpm, cons, tank, units) {
+    const un = units || { dist: 'km', cons: 'l' };
+    const mpg = un.cons === 'mpg', sep = mpg ? '  ' : '   ';
+    const level = tank != null ? Math.round(tank) + '%' : '';
+    const avg = cons == null ? '' : (mpg ? Math.round(Math.min(cons, 999)) : fmtCons(cons, null)) + ' ' + un.cons;
+    const tail = [level, avg].filter(Boolean).join(sep);
     const mid = range != null ? Math.round(range) + ' ' + un.dist : '';
-    if (range != null) { if (tk) after.push(tk); } else if (tk) before.push(tk);
-    const rest = [];
-    if (cons != null) rest.push((mpg ? String(Math.round(Math.min(cons, 999))) : fmtCons(cons, null)) + ' ' + un.cons);
-    if (!mid) return { pre: before.concat(rest).join(sep), preSep: '', mid: '', postSep: '', post: '' };
-    const post = (tk ? tk + (rest.length ? sep : '') : '') + rest.join(sep);
-    return { pre: before.join(sep), preSep: before.length ? sep : '', mid: mid,
-        postSep: post ? (tk ? '  ' : sep) : '', post: post };
+    return { pre: mid ? '' : tail, preSep: '', mid: mid, postSep: mid && tail ? (level ? '  ' : sep) : '', post: mid ? tail : '' };
 }
 
 /** 0.8.14: range: 0 = normal, 1 = yellow (below 100 km), 2 = red (below 50 km). */

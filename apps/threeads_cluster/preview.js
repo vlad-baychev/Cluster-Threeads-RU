@@ -93,6 +93,9 @@ function drawEffect(cv, l, cr) {
     else if (o.fs === S.LANES_FS) fn = S.js.lanes(u);
     else if (o.fs === S.SHADE_FS) fn = S.js.shade(u);
     else if (o.fs === S.BAR_FS) fn = S.js.bar(u);
+    else if (o.fs === require('./classic').FS) {
+        fn = require('./classic').sample(u,cr.layers.get(l.binds.u_face).pixels);
+    }
     else if (o.fs === S.DIGITS_FS) {
         const a = cr.layers.get(l.binds.u_font);
         fn = S.js.digits(u, { w: a.opts.w, h: a.opts.h, d: a.pixels });
@@ -107,12 +110,31 @@ function drawImage(cv, l) {
     if (!px) return;
     const iw = o.iw || o.w, ih = o.ih || o.h, op = o.opacity == null ? 1 : o.opacity;
     if (op <= 0) return;
+    // At exactly 2:1, the GPU samples between four texel centres.
+    if (o.sampling === 'bilinear' && iw*2===o.w && ih*2===o.h) {
+        // Match the native sampler at the half-size housing's texel centres.
+        const channel = (x,y,k) => px[(Math.min(ih-1,Math.max(y,0))*iw+Math.min(iw-1,Math.max(x,0)))*4+k];
+        const rgba = [0,0,0,0];
+        for(let y=0;y<o.h;y++) for(let x=0;x<o.w;x++) {
+            const ix=x>>1, iy=y>>1, nx=ix+(x%2?1:-1), ny=iy+(y%2?1:-1);
+            for(let k=0;k<4;k++) rgba[k]=(9*channel(ix,iy,k)+3*channel(nx,iy,k)+
+                3*channel(ix,ny,k)+channel(nx,ny,k))/4080;
+            rgba[3]*=op;
+            over(cv,o.x+x,o.y+y,rgba);
+        }
+        return;
+    }
+    const half = o.sampling === 'bilinear' && iw === 2 * o.w && ih === 2 * o.h;
+    const stride = 4 * iw;
+    const mean = i => (px[i] + px[i - 4] + px[i - stride] + px[i - stride - 4]) / 1020;
     for (let y = 0; y < o.h; y++) {
         const sy = iw === o.w && ih === o.h ? y : Math.min(ih - 1, Math.floor((y + 0.5) * ih / o.h));
         for (let x = 0; x < o.w; x++) {
             const sx = iw === o.w ? x : Math.min(iw - 1, Math.floor((x + 0.5) * iw / o.w));
             const i = (sy * iw + sx) * 4;
-            over(cv, o.x + x, o.y + y, [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255, px[i + 3] / 255 * op]);
+            const rgba = half ? [mean(i), mean(i + 1), mean(i + 2), mean(i + 3) * op] :
+                [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255, px[i + 3] / 255 * op];
+            over(cv, o.x + x, o.y + y, rgba);
         }
     }
 }

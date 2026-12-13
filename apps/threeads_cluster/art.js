@@ -168,21 +168,9 @@ function cameraSign(value, ru, source) {
     return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
 }
 
-/** 0.8.16: the "no overtaking" sign (Figma 68:67): white disc, red rim, two cars from behind (red left, black right). */
+// Keep the same pictograms on the short camera alert and the persistent BMW sign.
 function noPassSign(d) {
-    const cv = new Canvas(d, d), r = d / 2, k = d / 100;
-    cv.clear([0, 0, 0, 0]);
-    cv.circle(r, r, r - 0.5, '#ffffff');
-    cv.arc(r, r, r * 0.8, r - 0.5, 0, 360, '#e3201b');
-    const rr = (x, y, w, h, rad, c) => cv.roundRect(x * k, y * k, w * k, h * k, rad * k, c);
-    [[32, '#dd211c'], [68, '#141414']].forEach((m) => {
-        const cx = m[0], c = m[1];
-        rr(cx - 10, 37, 20, 12, 4, c);   // roof
-        rr(cx - 14, 47, 28, 16, 4, c);   // body
-        rr(cx - 12, 62, 6, 7, 2, c); rr(cx + 6, 62, 6, 7, 2, c);   // wheels
-        rr(cx - 7, 40, 14, 6, 2, '#ffffff');   // rear window
-    });
-    return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
+    return require('./cockpit_art').noPassSign(d);
 }
 
 /** 0.9.0: the warning triangle (Figma 119:2), drawn by us (not the BMW icon): coloured, exclamation mark cut out. */

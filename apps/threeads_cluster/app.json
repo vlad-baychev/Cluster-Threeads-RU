@@ -1,8 +1,8 @@
 {
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
-  "description": "Приборка ID7 с индикацией ассистентов и круиза BMW, Auto Hold и диагностикой BMW и CarPlay. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.28",
+  "description": "Две темы для ID7. Threeads с картой слева и «Классика» с картой CarPlay между стрелочными шкалами. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
+  "version": "0.22.29",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -252,6 +252,17 @@
       ]
     },
     {
+      "key": "clusterStyle",
+      "label": "Cluster style",
+      "type": "choice",
+      "default": "threeads",
+      "markDefault": true,
+      "options": [
+        ["threeads", "Threeads"],
+        ["classic", "Classic · centred map"]
+      ]
+    },
+    {
       "key": "mapwin",
       "label": "Map window",
       "type": "choice",
@@ -275,6 +286,7 @@
     {
       "key": "mapsize",
       "label": "Map size",
+      "when": { "clusterStyle": "threeads" },
       "type": "choice",
       "default": "balanced",
       "markDefault": true,
@@ -353,6 +365,7 @@
     {
       "key": "turnPosition",
       "label": "Turn card position",
+      "when": { "clusterStyle": "threeads" },
       "type": "choice",
       "default": "upper",
       "markDefault": true,

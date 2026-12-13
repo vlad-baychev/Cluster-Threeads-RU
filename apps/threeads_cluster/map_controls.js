@@ -9,6 +9,11 @@ function isPositionKey(key) {
     return SIZES.some((size) => L.mapPositionKey(size) === key);
 }
 
+// Independent of the older "classic" map size, which is an option in Threeads.
+function isClassic(settings) {
+    return settings.get('clusterStyle') === 'classic';
+}
+
 // Coordinates in the kit's 1600 x 520 page, between the tab strip and the button bar.
 const BOX = {
     left: [56, 254, 254, 92], right: [600, 254, 254, 92],
@@ -71,6 +76,7 @@ function attach(ctx, settings) {
     const sizeText = () => settings.display('mapsize');
     const position = () => L.mapPosition(size(), settings.get(L.mapPositionKey(size())));
     function run(command) {
+        if (isClassic(settings)) return;
         if (command === 'step') { step = STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]; return; }
         const key = L.mapPositionKey(size()), saved = settings.get(key);
         const next = L.moveMap(size(), saved, command, step);
@@ -81,15 +87,26 @@ function attach(ctx, settings) {
         ui.text('MAP_POS_TITLE', menu.title + '    X ' + p.x + '    Y ' + p.y + '    ' + label(commands.step));
         ui.text(commands.step.id, label(commands.step));
     }
+    function syncStyle() {
+        const fixed = isClassic(settings);
+        if (ui.enabled) ui.enabled('BTN_MAP_POS', !fixed);
+        ui.text('BTN_MAP_POS', fixed ? RU['Map centred'] : menu.title);
+    }
     Object.keys(commands).forEach((key) => {
         ui.onClick(commands[key].id, () => { run(key); refresh(); });
     });
     ui.onClick('BTN_MAP_POS', () => {
+        if (isClassic(settings)) return;
         if (ctx.sheet && ctx.sheet(positionSheet(menu, commands, position, sizeText, label, run))) return;
         refresh();
         return ui.open('MAP_POS');
     });
-    ui.onVisible((name, on) => { if (name === 'MAP_POS' && on) refresh(); });
+    ui.onVisible((name, on) => {
+        if (name === 'MAP_POS' && on) refresh();
+        if (name === 'MAIN' && on) syncStyle();
+    });
+    if (settings.onChange) settings.onChange((key) => { if (key === 'clusterStyle') syncStyle(); });
+    syncStyle();
 }
 
-module.exports = { attach, isPositionKey };
+module.exports = { attach, isPositionKey, isClassic };
