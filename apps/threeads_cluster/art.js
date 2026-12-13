@@ -154,6 +154,20 @@ function limitSign(d) {
     return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
 }
 
+/** A single supersampled image so the number and circle change together. */
+function cameraSign(value, ru, source) {
+    const cv = new Canvas(240, 260);
+    cv.clear([0, 0, 0, 0]);
+    cv.circle(120, 100, 98, '#ffffff');
+    cv.arc(120, 100, 80, 98, 0, 360, '#db231e');
+    cv.text(String(value), 120, value < 100 ? 135 : 127, value < 100 ? 98 : 74,
+        '#101318', { font: 'bold', literal: true, align: 'center' });
+    const tag = source === 'sli' || source === 'dass' ? 'BMW' : (ru ? 'КАМЕРА' : 'CAMERA');
+    cv.text(tag, 122, 245, 40, '#101318', { font: 'bold', literal: true, align: 'center' });
+    cv.text(tag, 120, 242, 40, '#ffffff', { font: 'bold', literal: true, align: 'center' });
+    return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
+}
+
 /** 0.8.16: the "no overtaking" sign (Figma 68:67): white disc, red rim, two cars from behind (red left, black right). */
 function noPassSign(d) {
     const cv = new Canvas(d, d), r = d / 2, k = d / 100;
@@ -182,4 +196,4 @@ function warnSign(w, h, color) {
     return Buffer.from(cv.d.buffer, cv.d.byteOffset, cv.d.length);
 }
 
-module.exports = { warnSign, noPassSign, limitSign, digitAtlas, label, carOutline, textFont, turnFonts, ASCII_CHARS, DIST_CHARS, CELL_H, CELL_ASPECT, Canvas };
+module.exports = { warnSign, noPassSign, limitSign, cameraSign, digitAtlas, label, carOutline, textFont, turnFonts, ASCII_CHARS, DIST_CHARS, CELL_H, CELL_ASPECT, Canvas };

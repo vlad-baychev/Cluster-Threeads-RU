@@ -22,7 +22,7 @@ function capture(st, theme, health, routing, carplay, demo) {
         destination: !!(theme && st.hasDestination), lanes: !!(theme && st.hasLanes),
         source: oneOf(theme && st.turnSource, W.SOURCES),
         // The 0.1.0 sender accepts four families. Keep exact geometry for the wider full-height variant.
-        size: t.mapSize === 'full' ? 'classic' : oneOf(t.mapSize, W.SIZES),
+        size: t.mapSize === 'full' || t.mapSize === 'frame' ? 'classic' : oneOf(t.mapSize, W.SIZES),
         srcW: dim(m.src_w), srcH: dim(m.src_h), w: dim(m.w), h: dim(m.h),
         mapOpen: !!t.open, placement: !!t.mapIn, live: !!(t.hosting && t.hosting.state === 'live'),
         backing: !!t.backingShown, guard: !!t.quarantine, demo: !!demo,

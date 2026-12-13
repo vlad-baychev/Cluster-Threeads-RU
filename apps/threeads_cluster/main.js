@@ -37,6 +37,8 @@ const { Trip } = require('./trip');
 const { Telemetry } = require('./telemetry');
 const I = require('./i18n');
 const Sg = require('./signs');
+const CameraLimit = require('./camera_limit').CameraLimit;
+const BmwLimit = require('./bmw_limit').BmwLimit;
 const Hud = require('./hud');
 const CarPic = require('./car');
 
@@ -607,7 +609,7 @@ function engine(ctx) {
             st.conflict = st.hasDistance = st.hasEta = st.hasLanes = st.hasDestination = false;
             st.turnSource = 'none';
             cr.on('ready', () => { st.ready = true; st.texts = !!cr.texts; st.cuts = !!cr.cuts; log.info('cluster-render: connected (text ' + st.texts + ', cutout ' + st.cuts + ')'); render(); });
-            cr.on('disconnected', () => { reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
+            cr.on('disconnected', () => { bmw.stop(); limits.hide(); reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
             cr.on('refused', (op, ref, reason) => {
                 reports.metric('renderRefused');
                 log.warn('cluster-render refused ' + op + ' (' + ref + '): ' + reason);
@@ -616,14 +618,16 @@ function engine(ctx) {
             theme.on('hosting', (h) => { st.map = theme.open ? 'in panel' : h.state; render(); });
             // 0.22.4: in the log too (issue #1: whether the window opened could not be told from a QR log)
             theme.on('window', (open) => { st.map = open ? 'in panel' : 'gone'; log.info('map window: ' + (open ? 'open' : 'closed')); render(); });
-            theme.on('quarantine', (r) => { st.quarantine = r; render(); });
+            theme.on('quarantine', (r) => { bmw.stop(); limits.hide(); st.quarantine = r; render(); });
             cr.connect();
             let n = 0;
             timer = setInterval(() => {
                 if (!theme) return;     // stopped in the meantime
                 // 0.8.36: car ready to drive (8 start, 10 READY, also with the engine stopped by Start/Stop); otherwise the map closes
                 const cond = car.data().condition, drive = cond === undefined ? undefined : cond === 8 || cond === 10;
+                if (drive === false && st.drive !== false) limits = new CameraLimit();
                 if (drive !== st.drive) { st.drive = drive; log.info('car state: ' + cond + (drive === false ? ' (map closed)' : '')); }
+                refreshLimit(drive);
                 trip.ready(drive, Date.now());
                 if (drive === false) theme.setTrip(trip.last ? { km: trip.last.km, min: trip.last.min, cons: st.consAvg } : null);
                 // 0.20.4: engine off, the map stays until a door opens (the user: "only when I open the door"); then the
@@ -656,6 +660,8 @@ function engine(ctx) {
 
         function stopTheme() {
             if (!theme) return;
+            bmw.stop();
+            limits.hide();
             clearInterval(timer); timer = null;
             try { theme.stop(); } catch (e) { log.warn('stop: ' + e); }
             theme = null; cr = null;
@@ -696,17 +702,52 @@ function engine(ctx) {
             render();
         });
 
-        // the traffic signs read by the front camera (only when it sees one): for data sharing, and since 0.22.0 a few of
-        // them shown for some seconds (signs.js, setting "Traffic signs"). 0.8.7-0.8.33 drew the speed limit next to the
-        // speed; removed, the camera does not read well enough (x5-termene's journal)
-        let camSub = null;
+        // The current BMW indication and an observed camera sign are mutually
+        // exclusive. Existing warnings and the navigation report stay independent.
+        const bmw = new BmwLimit(ctx.signals, () => nav.mono(), () => refreshLimit(st.drive));
+        let camSub = null, cameraProvider = null, providerSeen = false, limits = new CameraLimit();
+        const signStats = { events: 0, speed: 0, shown: 0 };
         const camTypes = {}, signs = new Sg.Signs();
         const signsOn = () => settings.get('signs') !== 'off';
+        const metric = () => (settings.get('units') || 'metric') === 'metric';
+        const limitsOn = () => settings.get('cameraLimit') === 'on' && metric();
+        function refreshLimit(drive) {
+            const active = metric() && drive !== false && theme && st.ready && !st.quarantine;
+            const mode = active ? settings.get('cameraLimit') : 'off';
+            const current = bmw.sync(mode);
+            if (cameraProvider && cameraProvider.available) providerSeen = true;
+            if (mode !== 'on' || (cameraProvider && (cameraProvider.error ||
+                (providerSeen && cameraProvider.available === false)))) limits.hide();
+            if (theme) {
+                const old = theme.cameraLimit;
+                theme.setCameraLimit(mode === 'on' ? limits.read(nav.mono()) : current, mode);
+                if (mode === 'on' && theme.cameraLimit && theme.cameraLimit !== old) signStats.shown++;
+            }
+        }
+        function cameraStatus() {
+            const ru = lang() === 'ru';
+            const mode = settings.get('cameraLimit');
+            if (!mode || mode === 'off') return '';
+            if (!metric()) return ru ? 'Знаки BMW · нужны км/ч' : 'BMW signs · km/h only';
+            if (mode === 'dass' || mode === 'sli') return bmw.status(ru) ||
+                'BMW ' + mode.toUpperCase() + (ru ? ' · ожидание приборки' : ' · waiting for cluster');
+            if (cameraProvider && cameraProvider.error) return ru ? 'Знаки BMW · нет сигнала' : 'BMW signs · unavailable';
+            return (ru ? 'BMW · событий ' : 'BMW · events ') + signStats.events +
+                (ru ? ' · с лимитом ' : ' · limits ') + signStats.speed + (ru ? ' · показано ' : ' · shown ') + signStats.shown;
+        }
         function cameraSync() {
-            const want = tel.on || signsOn();
+            const want = tel.on || signsOn() || limitsOn();
+            refreshLimit(st.drive);
             if (want && !camSub) {
-                camSub = Promise.resolve().then(() => ctx.signals.watch(CAMERA_SIGNS, '1', {
+                const watching = Promise.resolve().then(() => ctx.signals.watch(CAMERA_SIGNS, '1', {
                     TrafficSignRecognitionFrontCamera: (v) => {
+                        if (watching !== camSub) return;
+                        if (limitsOn()) {
+                            signStats.events++;
+                            if (v && Array.isArray(v.trafficSign) && v.trafficSign.some((s) => s && s.type === 'SPEED_LIMIT')) signStats.speed++;
+                            limits.feed(v, nav.mono());
+                            refreshLimit(st.drive);
+                        }
                         tel.camera(v, st.speed);
                         const sk = signsOn() ? signs.feed(v, Date.now()) : null;
                         if (sk) { log.info('sign shown: ' + sk + (st.speed == null ? '' : ' (speed ' + Math.round(st.speed) + ')')); if (theme) theme.showSign(sk); }
@@ -715,10 +756,14 @@ function engine(ctx) {
                         if (n !== undefined || /LIMIT|WITHDRAWAL/.test(brief)) log.info('camera: ' + brief.slice(0, 600) + '  (speed ' + (st.speed == null ? '-' : Math.round(st.speed)) + ')');
                         else L.signTypesOf(v).forEach((t) => { if (!camTypes[t]) { camTypes[t] = true; log.info('camera: new sign ' + brief.slice(0, 300)); } });
                     },
-                }, log)).catch((e) => { log.warn('camera: ' + e); return null; });
+                }, log)).catch((e) => { log.warn('camera: ' + e); return { error: true }; });
+                camSub = watching;
+                watching.then((r) => { if (camSub === watching) cameraProvider = r; });
             } else if (!want && camSub) {
                 camSub.then((r) => r && r.shutdown && r.shutdown()).catch(() => {});
                 camSub = null;
+                providerSeen = false;
+                cameraProvider = null;
             }
         }
 
@@ -798,6 +843,8 @@ function engine(ctx) {
             const ok = '#45c46b', warn = '#e5b83a', bad = '#e5534b';
             if (consent() === 'ask') { consentPage(cv, t); await ui.image('MAIN_GFX', cv); return; }
             cv.text(tr('Cluster theme'), 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
+            const cam = cameraStatus();
+            if (cam) cv.text(cam, W * 0.59, 67, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
             cv.text(tr(st.on ? 'ON' : 'OFF'), W - 60, 70, 44, st.on ? ok : t.dim || '#8a96a8', { literal: true, font: 'bold', align: 'right' });
             const sock = (() => { try { return fs.existsSync(SOCKET); } catch (e) { return false; } })();
             line(cv, t, 140, 'cluster-render', !sock ? tr('missing (install Maps on cluster)') : !st.on ? tr('found') : st.ready ?
@@ -813,8 +860,14 @@ function engine(ctx) {
             line(cv, t, 360, tr('Guidance'), readable(tr(st.card)).slice(0, 60));
             cv.text(tr('cover: ') + (st.cover ? readable(st.cover).slice(0, 60) : st.media && st.media.show ? tr('looking') : tr('nothing playing')), W - 60, 140, 26, t.dim || '#8a96a8', { literal: true, align: 'right' });
             const ccWhy = st.cc.gone ? tr('not on this unit: ') + st.cc.gone : st.cc.err ? st.cc.err : tr('list -  names ') + (st.cc.names ? 'ok' : '-') + tr('  new ') + (st.cc.fresh ? 'ok' : '-');
-            cv.text(tr('Check Control: ') + (st.ccSeen == null ? tr('no answer (') + readable(ccWhy).slice(0, 56) + ')' : ccw.active.size + tr(' active')) + (st.warnTxt ? ' - ' + readable(st.warnTxt).slice(0, 44) : ''),
-                W - 60, 195, 26, st.warnTxt ? warn : t.dim || '#8a96a8', { literal: true, align: 'right' });
+            const cc = tr('Check Control: ') + (st.ccSeen == null ? tr('no answer (') + readable(ccWhy).slice(0, 56) + ')' :
+                ccw.active.size + tr(' active')) + (st.warnTxt ? ' - ' + readable(st.warnTxt).slice(0, 44) : '');
+            const ccOpts = { literal: true, align: 'right' };
+            const width = (s, px) => typeof cv.textWidth === 'function' ? cv.textWidth(s, px, ccOpts) : s.length * px * 0.55;
+            const ccSize = width(cc, 26) > 600 ? 21 : 26;
+            let shown = cc;
+            while (shown.length && width(shown + (shown === cc ? '' : '…'), ccSize) > 600) shown = shown.slice(0, -1);
+            cv.text(shown + (shown === cc ? '' : '…'), W - 60, 195, ccSize, st.warnTxt ? warn : t.dim || '#8a96a8', ccOpts);
             cv.text('HUD: ' + (st.hud ? readable(tr(st.hud)).slice(0, 48) : tr('off')), W - 60, 415, 26, st.hud ? t.text || '#ffffff' : t.dim || '#8a96a8', { literal: true, align: 'right' });
             line(cv, t, 415, tr('Destination (keys)'), st.destKeys ? readable(st.destKeys).slice(0, 24) : tr('nothing yet'));
             cv.text(tr('outside ') + (st.ext == null ? '--' : L.fmtTemp(st.ext).replace('°', '') + ' C') + tr('   oil ') + (st.oil == null ? '--' : Math.round(st.oil) + ' C'),

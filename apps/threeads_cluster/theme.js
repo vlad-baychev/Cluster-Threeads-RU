@@ -186,6 +186,7 @@ class Theme extends EventEmitter {
             this.tick();
         });
         cr.on('disconnected', () => {
+            this.setCameraLimit(null);
             // The client replays uniforms on the next connection, before any new host events.
             this.placement = null;
             this.hosting = null;
@@ -201,6 +202,7 @@ class Theme extends EventEmitter {
             this.emit('hosting', this.hosting);
         });
         cr.on('quarantine', (reason) => {
+            if (reason) this.setCameraLimit(null);
             this.quarantine = reason || '';
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
             this.tick();
@@ -1313,6 +1315,28 @@ class Theme extends EventEmitter {
             this.signTick = setInterval(() => { try { this.signStep(); } catch (e) { this.log.warn('sign: ' + e); } }, 100);
             if (this.signTick.unref) this.signTick.unref();
         }
+    }
+
+    /** A separate speed-limit badge above the existing warning sign. */
+    setCameraLimit(value, source) {
+        const fromBMW = source === 'sli' || source === 'dass';
+        const n = this.u.speed === 'km/h' && !this.quarantine && Number.isInteger(value) &&
+            value >= (fromBMW ? 5 : 20) && value <= 150 ? value : null;
+        if (n === (this.cameraLimit || null) && (!n || this.limitSource === source)) return;
+        let ref = this.refs.cameraLimit;
+        if (ref) this.cr.set(ref, { visible: false });
+        this.cameraLimit = null;
+        if (!n) return;
+        if (!ref) {
+            ref = this.cr.image({ target: 'panel', klass: 'overlay', z: 6, x: 1458, y: 148,
+                w: 120, h: 130, iw: 240, ih: 260, sampling: 'bilinear', visible: false });
+            if (!ref) return;
+            this.refs.cameraLimit = ref;
+        }
+        if (!this.cr.pixels(ref, null, this.art.cameraSign(n, this.lang === 'ru', source))) return;
+        this.cr.set(ref, { visible: true });
+        this.limitSource = source;
+        this.cameraLimit = n;
     }
 
     /** One step of the sign (the timer, every 100 ms; tests call it). */

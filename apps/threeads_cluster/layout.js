@@ -168,6 +168,10 @@ const MAP_SIZES = {
     // The asymmetric crop keeps the car near its balanced-mode position.
     full: { w: MAP_RIGHT, h: PANEL.h, key: 'mapPosFull',
         crop: { src_x: 72, src_y: 0, src_w: 840, src_h: MAP_SRC.h } },
+    // Keep every column of the 1:1 feed. This explicitly stretches the
+    // existing 480 rows, with no synthetic streets or repeated edge pixels.
+    frame: { w: MAP_RIGHT, h: PANEL.h, key: 'mapPosFrame',
+        crop: { src_x: 0, src_y: 0, src_w: MAP_SRC.w, src_h: MAP_SRC.h } },
 };
 function mapPreset(size) {
     return typeof size === 'string' && Object.prototype.hasOwnProperty.call(MAP_SIZES, size)
@@ -388,7 +392,7 @@ function hostOpts(v, shown) {
     const m = v.map, c = m.crop || srcCrop(m.w, m.h, m.biasY, m.biasX);
     const p = v.mapPosition || { x: 0, y: 0 };
     // Pan inside the spare source columns, keeping the visible width fixed.
-    const x = m.crop ? { start: m.x, length: m.w, count: c.src_w,
+    const x = m.crop && c.src_w < MAP_SRC.w ? { start: m.x, length: m.w, count: c.src_w,
         src: Math.max(0, Math.min(MAP_SRC.w - c.src_w, c.src_x - even(p.x * c.src_w / m.w))) }
         : panAxis(m.x, m.w, c.src_w, c.src_x, p.x, MAP_RIGHT);
     const y = panAxis(m.y, m.h, c.src_h, c.src_y, p.y, PANEL.h);
