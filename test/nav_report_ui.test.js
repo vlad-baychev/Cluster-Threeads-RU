@@ -63,6 +63,19 @@ function test(name, fn) {
     console.log('ok ' + name);
 }
 
+test('both menus show the last acknowledged interval, independently of the session timer', () => {
+    const n = fixture(false, HOST), g = fixture(true, HOST);
+    for (const f of [n, g]) Object.assign(f.s, { running: true, remote: true, remaining: 600,
+        delivery: 'Доставлено', deliveredSec: 285 });
+    n.visible(true);
+    g.draw();
+    const expected = 'Доставлено · данные на 4:45 от начала сеанса';
+    assert.ok(n.cells.NAV_REASON.includes(expected) && g.lines.includes(expected));
+    g.s.delivery = 'Нет связи mgu-uplink';
+    g.draw();
+    assert.ok(g.lines.includes(g.s.delivery) && !g.lines.includes(expected));
+});
+
 test('no destination: both interfaces keep the remote action inactive', (advance) => {
     const n = fixture(false, ''), g = fixture(true, '');
     assert.strictEqual(n.opened, 'NAV_DIAG');
