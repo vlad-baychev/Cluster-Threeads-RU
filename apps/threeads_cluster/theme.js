@@ -30,6 +30,8 @@ const U = require('./units');
 const I = require('./i18n');
 const Car = require('./car');
 const Sg = require('./signs');
+const LateralArt = require('./lateral_art');
+const CockpitArt = require('./cockpit_art');
 // 0.22.0: the traffic sign's place (Figma 150:56, where the camera's speed limit was up to 0.8.33): left of the speed
 const SIGN = { x: 1468, y: 317, w: 100, h: 100 };
 
@@ -151,8 +153,9 @@ class Theme extends EventEmitter {
             });
             if (g.idle && this._fonts()) {
                 const I = g.idle, h = this.fonts.small.px(I.em);
+                const size = this.lang === 'ru' ? this.fonts.small.px(54) : h;
                 r.idle = cr.text({ target: 'panel', klass: 'overlay', z: 2, x: I.x, y: I.y, w: I.w, h: h, font: this._fonts().small,
-                    size: h, color: I.color, align: 'right', max: 16, text: I.text, visible: false });
+                    size, color: I.color, align: 'right', max: 16, text: this.tr(I.text), visible: false });
             }
             this.refs[k] = r;
             this._gauge(k, null);
@@ -187,6 +190,9 @@ class Theme extends EventEmitter {
             this.tick();
         });
         cr.on('disconnected', () => {
+            this.setLateral(null);
+            this.setCockpit(null);
+            this.setEngineNumbers(false);
             this.setStandstill(null);
             this.setCameraLimit(null);
             this.setTurn(null, null);
@@ -205,7 +211,7 @@ class Theme extends EventEmitter {
             this.emit('hosting', this.hosting);
         });
         cr.on('quarantine', (reason) => {
-            if (reason) { this.setStandstill(null); this.setCameraLimit(null); this.setTurn(null, null); }
+            if (reason) { this.setCockpit(null); this.setEngineNumbers(false); this.setLateral(null); this.setStandstill(null); this.setCameraLimit(null); this.setTurn(null, null); }
             this.quarantine = reason || '';
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
             this.tick();
@@ -446,6 +452,105 @@ class Theme extends EventEmitter {
         }
         ['red', 'yellow', 'white', 'dim', 'more'].forEach((k) => vis(k, !!now[k]));
         this.warnShown = now;
+    }
+
+    _cockpitLayer(key, value) {
+        const cr = this.cr, refs = this.refs.cockpit;
+        let ref = refs[key];
+        if (!value) {
+            if (ref && this.coKeys[key]) cr.set(ref, { visible: false });
+            this.coKeys[key] = null;
+            return;
+        }
+        const id = JSON.stringify(value);
+        if (id === this.coKeys[key]) return;
+        if (!ref) {
+            const b = CockpitArt.boxes[key];
+            ref = cr.image({ target: 'panel', klass: 'overlay', z: 6, x: b[0], y: b[1],
+                w: b[2], h: b[3], iw: b[2] * 2, ih: b[3] * 2, sampling: 'bilinear', visible: false });
+            if (!ref) return;
+            refs[key] = ref;
+        }
+        if (!cr.pixels(ref, null, CockpitArt.pixels(key, value, this.lang === 'ru'))) {
+            this._cockpitLayer(key, null);
+            return;
+        }
+        if (!this.coKeys[key]) cr.set(ref, { visible: true });
+        this.coKeys[key] = id;
+    }
+
+    /** Keep optional indicators outside the speed, gear, warnings and map guidance. */
+    setCockpit(value) {
+        const v = this.quarantine || this.carSt ? null : value || null;
+        this.cockpitView = v;
+        if (!this.refs.cockpit) {
+            if (!v) return;
+            this.refs.cockpit = {};
+            this.coKeys = {};
+        }
+        this._cockpitLayer('cruise', v && v.mode && { mode: v.mode, state: v.state, target: v.target,
+            bars: v.bars, speed: v.speed, speedTone: v.speedTone });
+        this._cockpitLayer('next', v && v.next);
+        this._cockpitLayer('ban', v && v.noPassing && !this.sign);
+        const dir = v && !v.hands && (v.left || v.right || v.arrowLeft || v.arrowRight);
+        this._cockpitLayer('side', dir && { left: v.left, right: v.right, arrowLeft: v.arrowLeft, arrowRight: v.arrowRight });
+        this._cockpitLayer('bc', v && this.bcState && this.bcState.mode === 4 && {
+            lateral: v.lateral, left: v.left, right: v.right, belts: v.belts,
+            parking: v.parking, target: v.target, state: v.state, nearLeft: v.nearLeft, nearRight: v.nearRight
+        });
+    }
+
+    /** Only the two small text layers change when engine values change. */
+    setEngineNumbers(enabled, oil, rpm) {
+        const on = enabled && !this.quarantine && !this.carSt;
+        if (!on && !this.refs.engineNumbers) return;
+        const refs = this.refs.engineNumbers || (this.refs.engineNumbers = {});
+        const ru = this.lang === 'ru';
+        const show = (key, x, y, w, text) => {
+            if (!text && !refs[key]) return;
+            const prev = key + 'Text';
+            if (refs[prev] === text) return;
+            if (!refs[key]) {
+                const f = this._fonts();
+                if (!f) return;
+                const h = this.fonts.small.px(24);
+                refs[key] = this.cr.text({ target: 'panel', klass: 'overlay', z: 2, x, y, w, h,
+                    font: f.small, align: 'right', size: h, max: 22, color: [0.9, 0.94, 1, 1], text: '', visible: false });
+                if (!refs[key]) return;
+            }
+            if (text) this.cr.setText(refs[key], text);
+            if (!!text !== !!refs[prev]) this.cr.set(refs[key], { visible: !!text });
+            refs[prev] = text;
+        };
+        show('oil', 1630, 164, 170, on && Number.isFinite(oil) ?
+            (ru ? 'Масло ' : 'Oil ') + Math.round(U.temp(oil, this.u)) + ' °' + this.u.temp : '');
+        show('rpm', 1525, 428, 186, on && Number.isFinite(rpm) && rpm >= 0 ?
+            Math.round(rpm) + (ru ? ' об/мин' : ' rpm') : '');
+    }
+
+    setLateral(value) {
+        const cr = this.cr, b = LateralArt.box;
+        let ref = this.refs.lateral;
+        if (!value || this.quarantine || this.carSt) {
+            if (ref && this.lateralKey) cr.set(ref, { visible: false });
+            this.lateralKey = null;
+            return;
+        }
+        const pulse = !!value.blink && Math.floor(this.now() / 500) % 2 === 1;
+        const key = JSON.stringify([value.wheel, value.left, value.right, value.hands, pulse]);
+        if (key === this.lateralKey) return;
+        if (!ref) {
+            ref = cr.image({ target: 'panel', klass: 'overlay', z: 6, x: b.x, y: b.y, w: b.w, h: b.h,
+                iw: b.w * 2, ih: b.h * 2, sampling: 'bilinear', visible: false });
+            if (!ref) return;
+            this.refs.lateral = ref;
+        }
+        if (!cr.pixels(ref, null, LateralArt.pixels(value, this.lang === 'ru', pulse))) {
+            this.setLateral(null);
+            return;
+        }
+        if (!this.lateralKey) cr.set(ref, { visible: true });
+        this.lateralKey = key;
     }
 
     // B8: between the Check Control row and the stock mode/gear cutout.
@@ -939,11 +1044,12 @@ class Theme extends EventEmitter {
     setBc(mode) {
         const r = this.refs.bc, b = this.bcState;
         if (!r) return;
-        mode = mode === 1 || mode === 2 || mode === 3 ? mode : 0;
+        mode = mode === 1 || mode === 2 || mode === 3 || mode === 4 ? mode : 0;
         if (mode === b.mode) return;
         const old = b.mode;
         b.mode = mode;
         this._mediaVis();
+        if (mode === 4 || old === 4) this.setCockpit(this.cockpitView);
         const card = mode === 1 || mode === 2, was = old === 1 || old === 2;
         const items = (m) => Object.keys(r.t[m]).map((k) => r.t[m][k]).concat(r.parts[m]);
         // 0.20.0 (Figma 137:244-137:420): the card fades in when it appears; going away it is hidden at once.
@@ -1350,6 +1456,7 @@ class Theme extends EventEmitter {
             this.refs.signs[key] = ref;
         }
         if (this.sign && this.sign.key !== key && this.sign.lit) this.cr.set(this.refs.signs[this.sign.key], { visible: false });
+        if (this.refs.cockpit) this._cockpitLayer('ban', null);
         this.sign = { key: key, t0: this.now(), lit: this.sign && this.sign.key === key ? this.sign.lit : false };
         this.signStep();
         if (this.timers && !this.signTick) {

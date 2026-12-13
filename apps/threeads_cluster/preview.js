@@ -43,7 +43,7 @@ function fakeMap() {
 }
 
 /** What is under the panel: the BMW gauges (grey stripes, so any unwanted hole stands out) and the bottom strip. */
-function stockUnder(cv) {
+function stockUnder(cv, gear) {
     for (let x = -720; x < 1920; x += 40) cv.line(x, 0, x + 720, 720, 10, '#3b3f46');
     cv.fillRect(0, L.STRIP_Y, 1920, 720 - L.STRIP_Y, '#0e1218');
     const y = L.STRIP_Y + 46;   // baseline
@@ -53,7 +53,7 @@ function stockUnder(cv) {
     cv.text('D', 1810, y + 4, 44, '#ffffff', { literal: true, font: 'bold' });
     // what the car draws in the theme's free zone (x 1190-1450): the driving mode and P
     cv.text('COMFORT', 1206, 702, 26, '#c9d1dc', { literal: true });
-    cv.text('P', 1404, 704, 34, '#ffffff', { literal: true, font: 'bold' });
+    cv.text(gear || 'P', 1404, 704, 34, '#ffffff', { literal: true, font: 'bold' });
     cv.roundRect(L.BELT[0], L.BELT[1], L.BELT[2] - L.BELT[0], L.BELT[3] - L.BELT[1], 6, '#d9342b');
     // what BMW draws above the strip (photos with the theme off, 07.12.2026): speed limit, set speed,
     // the Check Control message, the triangle; a theme that covers y >= 568 hides them
@@ -209,10 +209,10 @@ function drawMap(cv, map, h) {
 }
 
 /** Composes the panel as the cluster would draw it. */
-function compose(cr, mapCv, mapInPanel) {
+function compose(cr, mapCv, mapInPanel, gear) {
     const cv = new Canvas(L.PANEL.w, L.PANEL.h);
     cv.clear('#000000');
-    stockUnder(cv);
+    stockUnder(cv, gear);
     const list = [];
     cr.layers.forEach((l, ref) => { if (l.kind !== 'asset' && l.kind !== 'font' && l.opts.visible !== false) list.push({ ref: ref, l: l }); });
     list.sort((a, b) => (CLASS[a.l.opts.klass || 'content'] - CLASS[b.l.opts.klass || 'content']) ||
@@ -233,7 +233,7 @@ function compose(cr, mapCv, mapInPanel) {
     if (cr.cutouts.size) {
         const under = new Canvas(L.PANEL.w, L.PANEL.h);
         under.clear('#000000');
-        stockUnder(under);
+        stockUnder(under, gear);
         cr.cutouts.forEach((c) => {
             for (let y = c.y; y < c.y + c.h; y++) {
                 const i = (y * cv.w + c.x) * 4;

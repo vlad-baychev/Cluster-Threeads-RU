@@ -34,6 +34,8 @@ const RF = require('./radio_find');
 const { Warn } = require('./warn');
 const Doors = require('./doors');
 const Standstill = require('./standstill');
+const Lateral = require('./lateral');
+const Cockpit = require('./cockpit');
 const { Trip } = require('./trip');
 const { Telemetry } = require('./telemetry');
 const I = require('./i18n');
@@ -60,7 +62,7 @@ const MEDIA = 'de.bmw.infotainment.hmi.hmimediastate.HmiMediaState';
 const AUDIO_CMD = 'org.genivi.am.commandinterface.CommandControl';
 /** operationColumnStalks: the BC button bit (found with Stalk signals, 08.12.2026) */
 const BC_BIT = 64;
-const BC_NAMES = ['music', 'pressure', 'consumption', 'nothing'];
+const BC_NAMES = ['music', 'pressure', 'consumption', 'nothing', 'BMW overview'];
 
 /**
  * 0.11.0: the theme starts with the car. app.json "autostart": the platform starts the app by itself, without its
@@ -100,9 +102,11 @@ function engine(ctx) {
         // on change), read-only; the first raw value goes to the log
         const firstRaw = {};
         const logFirst = (k, v) => { if (!firstRaw[k]) { firstRaw[k] = true; log.info(k + ': first raw ' + String((() => { try { return JSON.stringify(v); } catch (e) { return String(v); } })()).slice(0, 160)); } };
+        const cockpit = new Cockpit.Cockpit(ctx.signals, nav.mono);
+        const panelOn = () => settings.get('driverInfo') === 'panel';
         const car = new Car(ctx, ['rpm', 'speed', 'condition'], {
             'de.bmw.infotainment.vehicle.CDS': { statusEngineTemperature: (v) => {
-                logFirst('oil', v); st.oil = L.oilOf(v); if (theme) theme.setTemps(st.ext, st.oil);
+                logFirst('oil', v); st.oil = L.oilOf(v); st.oilAt = nav.mono(); cockpit.engine('oil', st.oil); if (theme) theme.setTemps(st.ext, st.oil);
             } },
             'de.bmw.infrastructure.EnvironmentalInformation': { ExteriorTemperature: (v) => {
                 logFirst('outside', v); st.ext = L.outsideOf(v); if (theme) theme.setTemps(st.ext, st.oil);
@@ -111,6 +115,11 @@ function engine(ctx) {
         const trip = new Trip();   // 0.20.0: the last drive, under the car picture when the engine stops
         car.onSample((d) => {
             st.speed = d.speed; st.rpm = d.rpm;
+            if (!d.demo && car.rpmSample && st.rpmSample !== car.rpmSample) {
+                st.rpmSample = car.rpmSample;
+                st.rpmAt = nav.mono();
+                cockpit.engine('rpm', st.rpm);
+            }
             trip.speed(d.speed, Date.now());
             if (theme) theme.setValues(d.speed, d.rpm);
         });
@@ -497,8 +506,8 @@ function engine(ctx) {
         }
         const bcOn = () => settings.get('bc') !== 'off';
         function bcPress() {
-            // 0.8.19: 4 steps - music (the media card), pressure, consumption, nothing
-            st.bc = (st.bc + 1) % 4; st.bcN++;
+            // Preserve the original four steps when the optional BMW page is off.
+            st.bc = Cockpit.cycle(st.bc, panelOn()); st.bcN++;
             log.info('BC pressed: ' + BC_NAMES[st.bc]);
             if (theme) theme.setBc(st.bc);
             render();
@@ -512,6 +521,10 @@ function engine(ctx) {
             return Object.keys(v).slice(0, 3).join(',').slice(0, 40);
         }
         function bcSync() {
+            if (!panelOn() && st.bc === 4) {
+                st.bc = 0;
+                if (theme) theme.setBc(0);
+            }
             if (bcOn() && !bcSubs.length) {
                 bcSubs.push(Promise.resolve().then(() => ctx.signals.watch(LIGHT, '1', {
                     IndicatorSteeringColumn: (v) => {
@@ -614,7 +627,7 @@ function engine(ctx) {
             const states = Standstill.observe(ctx.signals, nav.mono);
             standstill = states;
             cr.on('ready', () => { st.ready = true; st.texts = !!cr.texts; st.cuts = !!cr.cuts; log.info('cluster-render: connected (text ' + st.texts + ', cutout ' + st.cuts + ')'); render(); });
-            cr.on('disconnected', () => { states.reset(); bmw.stop(); limits.hide(); reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
+            cr.on('disconnected', () => { states.reset(); stopIndicators(); limits.hide(); reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
             cr.on('refused', (op, ref, reason) => {
                 reports.metric('renderRefused');
                 log.warn('cluster-render refused ' + op + ' (' + ref + '): ' + reason);
@@ -623,7 +636,7 @@ function engine(ctx) {
             theme.on('hosting', (h) => { st.map = theme.open ? 'in panel' : h.state; render(); });
             // 0.22.4: in the log too (issue #1: whether the window opened could not be told from a QR log)
             theme.on('window', (open) => { st.map = open ? 'in panel' : 'gone'; log.info('map window: ' + (open ? 'open' : 'closed')); render(); });
-            theme.on('quarantine', (r) => { states.reset(); bmw.stop(); limits.hide(); st.quarantine = r; render(); });
+            theme.on('quarantine', (r) => { states.reset(); stopIndicators(); limits.hide(); st.quarantine = r; render(); });
             cr.connect();
             let n = 0;
             timer = setInterval(() => {
@@ -673,7 +686,7 @@ function engine(ctx) {
 
         function stopTheme() {
             if (!theme) return;
-            bmw.stop();
+            stopIndicators();
             limits.hide();
             clearInterval(timer); timer = null;
             if (standstill) { standstill.stop(); standstill = null; }
@@ -718,7 +731,19 @@ function engine(ctx) {
 
         // The current BMW indication and an observed camera sign are mutually
         // exclusive. Existing warnings and the navigation report stay independent.
-        const bmw = new BmwLimit(ctx.signals, () => nav.mono(), () => refreshLimit(st.drive));
+        const refresh = () => refreshLimit(st.drive);
+        const bmw = new BmwLimit(ctx.signals, nav.mono, refresh);
+        const display = new BmwLimit(ctx.signals, nav.mono, refresh, event => {
+            cockpit.read(event);
+            return Lateral.display(event);
+        });
+        const lateral = new Lateral.Monitor(ctx.signals, nav.mono);
+        function stopIndicators() {
+            bmw.stop();
+            display.stop();
+            lateral.stop();
+            cockpit.stop();
+        }
         let camSub = null, cameraProvider = null, providerSeen = false, limits = new CameraLimit();
         const signStats = { events: 0, speed: 0, shown: 0 };
         const camTypes = {}, signs = new Sg.Signs();
@@ -726,9 +751,24 @@ function engine(ctx) {
         const metric = () => (settings.get('units') || 'metric') === 'metric';
         const limitsOn = () => settings.get('cameraLimit') === 'on' && metric();
         function refreshLimit(drive) {
-            const active = metric() && drive !== false && theme && st.ready && !st.quarantine;
-            const mode = active ? settings.get('cameraLimit') : 'off';
-            const current = bmw.sync(mode);
+            const active = drive !== false && theme && st.ready && !st.quarantine;
+            const mode = active && metric() ? settings.get('cameraLimit') : 'off';
+            const assist = active ? settings.get('lateral') : 'off';
+            const expanded = cockpit.enable(active ? settings.get('driverInfo') : 'off', metric());
+            const dass = bmw.sync(mode === 'dass' ? 'dass' : 'off');
+            const sli = display.sync(expanded || mode === 'sli' || assist === 'display' ? 'sli' : 'off');
+            const current = mode === 'sli' ? sli : mode === 'dass' ? dass : null;
+            const shared = display.displaySnapshot();
+            const symbol = lateral.sync(assist, shared);
+            const view = cockpit.view(shared && shared.connected, settings.get('setSpeedScale'), symbol);
+            if (theme) {
+                theme.setLateral(symbol);
+                theme.setCockpit(view);
+                const now = nav.mono(), fresh = (at, ttl) => now >= at && now - at < ttl;
+                theme.setEngineNumbers(active && !car.demoActive && settings.get('engineNumbers') === 'on',
+                    fresh(st.oilAt, 15000) ? st.oil : null,
+                    car.rpmSample && st.rpmSample === car.rpmSample && fresh(st.rpmAt, 2000) ? car.rpmSample.value : null);
+            }
             if (cameraProvider && cameraProvider.available) providerSeen = true;
             if (mode !== 'on' || (cameraProvider && (cameraProvider.error ||
                 (providerSeen && cameraProvider.available === false)))) limits.hide();
@@ -743,7 +783,7 @@ function engine(ctx) {
             const mode = settings.get('cameraLimit');
             if (!mode || mode === 'off') return '';
             if (!metric()) return ru ? 'Знаки BMW · нужны км/ч' : 'BMW signs · km/h only';
-            if (mode === 'dass' || mode === 'sli') return bmw.status(ru) ||
+            if (mode === 'dass' || mode === 'sli') return (mode === 'sli' ? display : bmw).status(ru) ||
                 'BMW ' + mode.toUpperCase() + (ru ? ' · ожидание приборки' : ' · waiting for cluster');
             if (cameraProvider && cameraProvider.error) return ru ? 'Знаки BMW · нет сигнала' : 'BMW signs · unavailable';
             return (ru ? 'BMW · событий ' : 'BMW · events ') + signStats.events +
@@ -857,8 +897,10 @@ function engine(ctx) {
             const ok = '#45c46b', warn = '#e5b83a', bad = '#e5534b';
             if (consent() === 'ask') { consentPage(cv, t); await ui.image('MAIN_GFX', cv); return; }
             cv.text(tr('Cluster theme'), 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
-            const cam = cameraStatus();
-            if (cam) cv.text(cam, W * 0.59, 67, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
+            const cam = cameraStatus(), assist = lateral.status(lang() === 'ru');
+            const detail = (msg, y) => cv.text(msg, W * 0.59, y, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
+            if (cam) detail(cam, assist ? 45 : 67);
+            if (assist) detail(assist, cam ? 80 : 67);
             cv.text(tr(st.on ? 'ON' : 'OFF'), W - 60, 70, 44, st.on ? ok : t.dim || '#8a96a8', { literal: true, font: 'bold', align: 'right' });
             const sock = (() => { try { return fs.existsSync(SOCKET); } catch (e) { return false; } })();
             line(cv, t, 140, 'cluster-render', !sock ? tr('missing (install Maps on cluster)') : !st.on ? tr('found') : st.ready ?
@@ -904,7 +946,7 @@ function engine(ctx) {
             screen = c; ui = c.ui;
             ui.onClick('BTN_TOGGLE', () => { if (consent() === 'ask') answer('on'); else if (theme) stopTheme(); else startTheme(); });
             MapControls.attach(c, settings);
-            NavReportUI.attach(c, reports);
+            NavReportUI.attach(c, reports, () => cockpit.report());
             ui.onVisible((name, on) => { if (name === 'MAIN' && on) render(); });
             c.loop('MAIN', 1, render);
             labels();

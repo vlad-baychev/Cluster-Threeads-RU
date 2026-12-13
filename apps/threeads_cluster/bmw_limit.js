@@ -66,7 +66,8 @@ const reasons = {
 
 /** Own exactly one read-only subscription, only while the panel is active. */
 class BmwLimit {
-    constructor(signals, now, changed) {
+    constructor(signals, now, changed, extractDisplay) {
+        this.extractDisplay = extractDisplay;
         this.signals = signals;
         this.now = now;
         this.changed = changed;
@@ -88,6 +89,7 @@ class BmwLimit {
                 if (!on) {
                     s.serial++;
                     s.value = null;
+                    s.extra = null;
                     s.when = null;
                 }
                 s.available = !!on;
@@ -114,6 +116,8 @@ class BmwLimit {
         s.serial++;
         s.events++;
         s.when = this.now();
+        // Both views of DisplayDataServer2 share the same subscription and late-read guard.
+        if (s.mode === 'sli' && this.extractDisplay) s.extra = this.extractDisplay(event);
         s.value = decode(s.mode, event);
         s.reason = s.value ? null : reason(s.mode, event);
         if (s.value) s.accepted++;
@@ -146,8 +150,17 @@ class BmwLimit {
         if (s.failed || s.available === false) return null;
         if (mode === 'sli') this.snapshot(s, now);
         if (!Number.isFinite(now) || s.when == null || !Number.isFinite(s.when) ||
-            now < s.when || now - s.when >= STALE_MS) s.value = null;
+            now < s.when || now - s.when >= STALE_MS) {
+            s.value = null;
+            s.extra = null;
+        }
         return s.value;
+    }
+    displaySnapshot() {
+        const s = this.session;
+        if (!s || s.mode !== 'sli') return null;
+        return { count: s.events, connected: !s.failed && s.available === true,
+            value: !s.failed && s.available === true && s.ready ? s.extra : null };
     }
     status(ru) {
         const s = this.session;

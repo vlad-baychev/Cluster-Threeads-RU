@@ -1,5 +1,7 @@
 'use strict';
 module.exports = {
+  "Let's Go": "Погнали...",
+  "BMW overview": "Ассистенты BMW",
   "Arrival": "прибытие",
   "Connect your phone (CarPlay / Android Auto)": "Подключите телефон (CarPlay / Android Auto)",
   "Volume ": "Громкость ",

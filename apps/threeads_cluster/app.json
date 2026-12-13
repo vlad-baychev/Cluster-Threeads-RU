@@ -1,8 +1,8 @@
 {
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
-  "description": "Приборка ID7 с Auto Hold, расстоянием до финиша и диагностикой CarPlay. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.26",
+  "description": "Приборка ID7 с индикацией ассистентов и круиза BMW, Auto Hold и диагностикой BMW и CarPlay. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
+  "version": "0.22.28",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -11,6 +11,30 @@
   ],
   "autostart": true,
   "signals": {
+    "de.bmw.dass.BeltContactSeatOccupancy": {
+      "_optional": "Additional BMW display diagnostics, notifications only",
+      "StatusBeltContactSeatOccupying": "s"
+    },
+    "de.bmw.dass.parking.ParkDistanceInformationProvision": {
+      "_optional": "Additional BMW display diagnostics, notifications only",
+      "distanceNotificationPDCFront": "s",
+      "distanceNotificationPDCRear": "s",
+      "statusFunctionPDC2": "s"
+    },
+    "de.bmw.dass.driverassistanceapplications.LateralCollisionAvoidance": {
+      "_optional": "Additional BMW display diagnostics, notifications only",
+      "lateralCollisionAvoidanceQualifiers": "s"
+    },
+    "de.bmw.dass.GapVehicleAhead": {
+      "_optional": "Additional BMW display diagnostics, notifications only",
+      "GapVehicleDrivingAhead": "s"
+    },
+    "de.bmw.dass.pad.communication.ObjectListSuAAR": {
+      "_optional": "Additional BMW display diagnostics, notifications only",
+      "_broadcasts": [
+        "suAARObjectList"
+      ]
+    },
     "de.bmw.infotainment.vehicle.CDS": {
       "statusEngineSpeed2": "rs",
       "statusEngineTemperature": "rs"
@@ -21,6 +45,15 @@
     },
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "statusCarSpeed2": "rs"
+    },
+    "de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateralCoordinated": {
+      "_optional": "BMW steering and lane display, separate notifications only",
+      "displaySteeringWheel": "s",
+      "displayLaneMarkings": "s"
+    },
+    "de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateral": {
+      "_optional": "BMW steering and lane display, combined notification only",
+      "driverAssistanceDisplayLateral": "s"
     },
     "de.bmw.chassis.VehicleStabilizationManagement": {
       "_optional": "Auto Hold and parking brake status, listen only",
@@ -195,7 +228,8 @@
         ["button", "BTN_NAV_LOCAL", "Записать в машине"],
         ["button", "BTN_NAV_SEND", "Отправка отчёта"],
         ["button", "BTN_NAV_STOP", "Остановить"],
-        ["button", "BTN_NAV_RESULT", "Показать результат"]
+        ["button", "BTN_NAV_RESULT", "Показать результат"],
+        ["button", "BTN_NAV_BMW", "Сигналы BMW"]
       ]
     }
   ],
@@ -354,6 +388,50 @@
         ["dass", "BMW DASS · current limit (test)"],
         ["sli", "BMW SLI · display data (test)"],
         ["on", "Show observed sign for 8 seconds (km/h)"]
+      ]
+    },
+    {
+      "key": "lateral",
+      "label": "BMW steering and lane display",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        ["off", "Off"],
+        ["display", "BMW display (test)"],
+        ["split", "DASS separate signals (test)"],
+        ["combined", "DASS combined signal (test)"]
+      ]
+    },
+    {
+      "key": "driverInfo",
+      "label": "BMW assistance display",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        ["off", "Off"],
+        ["report", "Diagnostics only"],
+        ["panel", "Panel and diagnostics (test)"]
+      ]
+    },
+    {
+      "key": "setSpeedScale",
+      "label": "BMW cruise speed scale",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        ["off", "Hide until verified"],
+        ["whole", "Verified 90 km/h = 90"],
+        ["tenths", "Verified 90 km/h = 900"]
+      ]
+    },
+    {
+      "key": "engineNumbers",
+      "label": "Engine readings in digits",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        ["off", "Off"],
+        ["on", "Oil temperature and RPM"]
       ]
     },
     {

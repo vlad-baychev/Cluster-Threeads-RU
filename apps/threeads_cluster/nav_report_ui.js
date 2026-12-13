@@ -2,6 +2,7 @@
 'use strict';
 // A temporary navigation report has its own consent, independent of Data sharing.
 const ACTIONS = ['LOCAL', 'SEND', 'STOP', 'RESULT'];
+const BMW = require('./drive_diag');
 const TITLE = 'Диагностика навигации';
 const PRIVACY = 'Только статусы и счётчики. Без VIN, адресов и координат.';
 const DURATION = '15 мин';
@@ -21,13 +22,17 @@ function reportSheet(session, version) {
     });
 }
 
-function panel(ctx, session, read, run, cancel) {
+function panel(ctx, session, read, run, cancel, drive) {
     let focus = read().running ? 3 : 0;
     function select(i) {
         if (i === -1) return 'close';
         const s = read();
         if (!s.enabled[i]) return;
         focus = i;
+        if (i === 4) {
+            ctx.sheet(BMW.panel(ctx, drive, () => { ctx.sheet(page); }));
+            return;
+        }
         if (i === 3) {
             cancel();
             ctx.sheet(reportSheet(session, ctx.spec.version));
@@ -37,7 +42,7 @@ function panel(ctx, session, read, run, cancel) {
         // A second press of the rotary knob must never start sharing.
         focus = read().running ? 3 : 0;
     }
-    return {
+    const page = {
         title: TITLE,
         top() { return focus === -1; },
         back() { if (!read().pending) return 'close'; cancel(); focus = 0; },
@@ -46,8 +51,8 @@ function panel(ctx, session, read, run, cancel) {
             const step = d < 0 ? -1 : 1;
             for (let n = 0; n < Math.abs(d); n++) {
                 let i = focus + step;
-                while (i >= 0 && i < ACTIONS.length && !enabled[i]) i += step;
-                if (i < -1 || i >= ACTIONS.length) break;
+                while (i >= 0 && i < enabled.length && !enabled[i]) i += step;
+                if (i < -1 || i >= enabled.length) break;
                 focus = i;
             }
         },
@@ -80,16 +85,18 @@ function panel(ctx, session, read, run, cancel) {
                 targets.push({ x: x, y: y, w: w, h: h, act: () => select(i) });
             }
             s.labels.forEach((v, i) => button(i, i === 3 ? 'QR-код отчёта' : v, 56 + 376 * i, 397, 360, 84));
+            if (drive) button(4, 'Сигналы BMW', 1044, 52, 260, 58);
             button(-1, 'Готово', 1324, 52, 220, 58);
             return targets;
         },
     };
+    return page;
 }
 
-function attach(ctx, session) {
+function attach(ctx, session, drive) {
     if (!(ctx.spec.screens || []).some((s) => s.name === 'NAV_DIAG')) return;
     const ui = ctx.ui;
-    let pending = null, summary = false;
+    let pending = null, summary = false, showingBMW = false;
     function cancel() { pending = null; }
     function read() {
         const s = session.status();
@@ -103,7 +110,7 @@ function attach(ctx, session) {
                 ? s.delivery + ' · данные на ' + Math.floor(s.deliveredSec / 60) + ':' +
                     ('0' + s.deliveredSec % 60).slice(-2) + ' от начала сеанса' : s.delivery,
             destination: s.host ? 'Сервер   ' + s.host : 'Сервер не настроен. Доступен локальный отчёт.',
-            enabled: [!s.running, !s.running && !!s.host, s.running, !ask && !!s.code],
+            enabled: [!s.running, !s.running && !!s.host, s.running, !ask && !!s.code].concat(drive ? [!ask] : []),
             labels: [ask ? 'Отмена' : 'Локально · ' + DURATION,
                 ask ? 'Разрешить отправку' : 'С отправкой · ' + DURATION,
                 'Остановить', summary ? 'Скрыть подробности' : 'Показать результат'],
@@ -131,26 +138,45 @@ function attach(ctx, session) {
         function cell(id, value) {
             if (last[id] !== value) { ui.text(id, value); last[id] = value; }
         }
-        cell('NAV_DIAG_TITLE', s.pending ? 'Разрешить отправку на 15 минут?' : s.title);
-        cell('NAV_NOTE', s.pending ? s.destination : [s.reason, summary ? s.info : '', s.laneInfo].filter(Boolean).join('\n'));
-        cell('NAV_REASON', s.pending ? PRIVACY : [s.delivery, s.destination].filter(Boolean).join('\n'));
+        const data = showingBMW ? BMW.native(drive) : null;
+        if (drive) {
+            cell('BTN_NAV_BMW', showingBMW ? 'Назад к навигации' : 'Сигналы BMW');
+            if (ui.enabled && last.BMW !== !s.pending) { ui.enabled('BTN_NAV_BMW', !s.pending); last.BMW = !s.pending; }
+        }
+        if (data) {
+            cell('NAV_DIAG_TITLE', data.title);
+            cell('NAV_NOTE', data.note);
+            cell('NAV_REASON', data.reason);
+        } else {
+            cell('NAV_DIAG_TITLE', s.pending ? 'Разрешить отправку на 15 минут?' : s.title);
+            cell('NAV_NOTE', s.pending ? s.destination : [s.reason, summary ? s.info : '', s.laneInfo].filter(Boolean).join('\n'));
+            cell('NAV_REASON', s.pending ? PRIVACY : [s.delivery, s.destination].filter(Boolean).join('\n'));
+        }
         ACTIONS.forEach((action, i) => {
             const id = 'BTN_NAV_' + action;
             cell(id, s.labels[i]);
-            if (ui.enabled && last[action] !== s.enabled[i]) { ui.enabled(id, s.enabled[i]); last[action] = s.enabled[i]; }
+            const visible = (!showingBMW || i === 2) && s.enabled[i];
+            if (ui.enabled && last[action] !== visible) { ui.enabled(id, visible); last[action] = visible; }
         });
     }
-    ACTIONS.forEach((action, i) => ui.onClick('BTN_NAV_' + action, () => { run(i); refresh(); }));
+    ACTIONS.forEach((action, i) => ui.onClick('BTN_NAV_' + action, () => {
+        if (showingBMW && i !== 2) return;
+        run(i); refresh();
+    }));
+    if (drive) ui.onClick('BTN_NAV_BMW', () => {
+        if (!read().pending) showingBMW = !showingBMW;
+        refresh();
+    });
     ui.onClick('BTN_NAV_DIAG', () => {
-        cancel(); summary = false; last = {};
-        if (ctx.sheet && ctx.sheet(panel(ctx, session, read, run, cancel))) return;
+        cancel(); summary = false; showingBMW = false; last = {};
+        if (ctx.sheet && ctx.sheet(panel(ctx, session, read, run, cancel, drive))) return;
         refresh();
         return ui.open('NAV_DIAG');
     });
     ui.onVisible((name, on) => {
         if (name !== 'NAV_DIAG') return;
         if (on) refresh();
-        else cancel();
+        else { cancel(); showingBMW = false; }
     });
     if (ctx.loop) ctx.loop('NAV_DIAG', 1, refresh);
 }
