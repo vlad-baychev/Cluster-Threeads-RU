@@ -9,7 +9,7 @@ const S = require('../apps/threeads_cluster/shaders');
 const app = require('../apps/threeads_cluster/app.json');
 const controls = require('../apps/threeads_cluster/map_controls');
 const ru = require('../kit/runtime/locales/ru.json');
-const modes = ['balanced', 'compact', 'classic', 'native', 'full'];
+const modes = ['balanced', 'compact', 'classic', 'native', 'full', 'frame'];
 const size = app.settings.find((s) => s.key === 'mapsize');
 assert.strictEqual(size.default, 'balanced');
 assert.deepStrictEqual(size.options.map((o) => o[0]).sort(), modes.slice().sort());
@@ -71,7 +71,12 @@ for (const mode of modes) {
             }
             assert.ok(Math.abs(car[0] - zero[0] - x) <= 1.6 && Math.abs(car[1] - zero[1] - y) <= 1.6,
                 'video centre follows position ' + x + ',' + y);
-            const ratio = mode === 'full' ? (1184 / 840) / (720 / 480) : 1;
+            const ratio = mode === 'full' ? (1184 / 840) / (720 / 480) :
+                mode === 'frame' ? (1184 / 1088) / (720 / 480) : 1;
+            if (mode === 'frame' && !x && !y) {
+                assert.deepStrictEqual([h.x, h.y, h.w, h.h], [0, 0, 1184, 720]);
+                assert.deepStrictEqual([h.src_x, h.src_y, h.src_w, h.src_h], [0, 0, 1088, 480]);
+            }
             assert.ok(Math.abs(h.w / h.src_w / (h.h / h.src_h) - ratio) < 0.006);
             if (mode === 'full') {
                 assert.deepStrictEqual([h.x, h.w, h.src_w], [0, 1184, 840]);
