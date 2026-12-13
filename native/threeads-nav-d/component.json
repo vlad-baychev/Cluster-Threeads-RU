@@ -1,7 +1,7 @@
 {
   "id": "threeads-nav-d",
   "kind": "tool",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "title": "Threeads RU — диагностика навигации",
   "description": "Отправка технических статусов только на 15 минут после подтверждения в Threeads RU. Без VIN, адресов и карты. Нужен mgu-uplink.",
