@@ -25,6 +25,7 @@ const { Theme } = require('./theme');
 const nav = require('./nav');
 const NavReport = require('./nav_report');
 const NavReportUI = require('./nav_report_ui');
+const LightMonitor = require('./light_monitor').LightMonitor;
 const T = require('./turn');
 const L = require('./layout');
 const MapControls = require('./map_controls');
@@ -104,6 +105,15 @@ function engine(ctx) {
         const firstRaw = {};
         const logFirst = (k, v) => { if (!firstRaw[k]) { firstRaw[k] = true; log.info(k + ': first raw ' + String((() => { try { return JSON.stringify(v); } catch (e) { return String(v); } })()).slice(0, 160)); } };
         const cockpit = new Cockpit.Cockpit(ctx.signals, nav.mono);
+        // A manually started local session can run without the cluster renderer.
+        // Only the existing SLI proxy reads the display data.
+        let lightPoll = null;
+        const lights = new LightMonitor(ctx.signals, nav.mono, running => {
+            if (running) display.observer++;
+            if (lightPoll) { clearInterval(lightPoll); lightPoll = null; }
+            if (running) lightPoll = setInterval(() => { if (!theme) refreshLimit(st.drive); }, 1000);
+            refreshLimit(st.drive);
+        });
         const panelOn = () => settings.get('driverInfo') === 'panel';
         const car = new Car(ctx, ['rpm', 'speed', 'condition'], {
             'de.bmw.infotainment.vehicle.CDS': { statusEngineTemperature: (v) => {
@@ -719,11 +729,12 @@ function engine(ctx) {
 
         process.on('exit', () => {
             reports.stop();
+            lights.stop();
             try { stopTheme(); } catch (e) { /* exiting anyway */ }
             try { if (hud) hud.close(); } catch (e) { /* exiting anyway */ }
         });
         // "Stop all" from any kit app: the theme stops and the cluster goes back to the car
-        if (ctx.onPanic) ctx.onPanic((on) => { hudPanic = on; if (on) { reports.stop(); stopTheme(); if (hud) hud.hide(); } });
+        if (ctx.onPanic) ctx.onPanic((on) => { hudPanic = on; if (on) { reports.stop(); lights.stop(); stopTheme(); if (hud) hud.hide(); } });
 
         // Recreate the host and mask together when the map rectangle changes.
         function themeKey() {
@@ -756,14 +767,15 @@ function engine(ctx) {
         // exclusive. Existing warnings and the navigation report stay independent.
         const refresh = () => refreshLimit(st.drive);
         const bmw = new BmwLimit(ctx.signals, nav.mono, refresh);
-        const display = new BmwLimit(ctx.signals, nav.mono, refresh, event => {
+        const display = new BmwLimit(ctx.signals, nav.mono, refresh, (event, kind) => {
+            if (kind && lights.active()) lights.display(kind, event);
             cockpit.read(event);
             return Lateral.display(event);
         });
         const lateral = new Lateral.Monitor(ctx.signals, nav.mono);
         function stopIndicators() {
             bmw.stop();
-            display.stop();
+            if (!lights.active()) display.stop();
             lateral.stop();
             cockpit.stop();
         }
@@ -779,7 +791,9 @@ function engine(ctx) {
             const assist = active ? settings.get('lateral') : 'off';
             const expanded = cockpit.enable(active ? settings.get('driverInfo') : 'off', metric());
             const dass = bmw.sync(mode === 'dass' ? 'dass' : 'off');
-            const sli = display.sync(expanded || mode === 'sli' || assist === 'display' ? 'sli' : 'off');
+            const recording = lights.active();
+            const sli = display.sync(expanded || mode === 'sli' || assist === 'display' || recording ? 'sli' : 'off');
+            if (recording) lights.displayLink(display.link());
             const current = mode === 'sli' ? sli : mode === 'dass' ? dass : null;
             const shared = display.displaySnapshot();
             const symbol = lateral.sync(assist, shared);
@@ -969,7 +983,11 @@ function engine(ctx) {
             screen = c; ui = c.ui;
             ui.onClick('BTN_TOGGLE', () => { if (consent() === 'ask') answer('on'); else if (theme) stopTheme(); else startTheme(); });
             MapControls.attach(c, settings);
-            NavReportUI.attach(c, reports, () => cockpit.report());
+            NavReportUI.attach(c, reports, () => cockpit.report(), {
+                read: () => lights.read(),
+                start: () => { if (!hudPanic) lights.start(); },
+                stop: () => lights.stop(),
+            });
             ui.onVisible((name, on) => { if (name === 'MAIN' && on) render(); });
             c.loop('MAIN', 1, render);
             labels();

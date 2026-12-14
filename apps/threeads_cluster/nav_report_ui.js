@@ -3,6 +3,7 @@
 // A temporary navigation report has its own consent, independent of Data sharing.
 const ACTIONS = ['LOCAL', 'SEND', 'STOP', 'RESULT'];
 const BMW = require('./drive_diag');
+const Lights = require('./light_diag');
 const TITLE = 'Диагностика навигации';
 const PRIVACY = 'Только статусы и счётчики. Без VIN, адресов и координат.';
 const DURATION = '15 мин';
@@ -22,13 +23,17 @@ function reportSheet(session, version) {
     });
 }
 
-function panel(ctx, session, read, run, cancel, drive) {
+function panel(ctx, session, read, run, cancel, drive, light) {
     let focus = read().running ? 3 : 0;
     function select(i) {
         if (i === -1) return 'close';
         const s = read();
         if (!s.enabled[i]) return;
         focus = i;
+        if (i === 5) {
+            ctx.sheet(Lights.panel(ctx, light, () => { ctx.sheet(page); }));
+            return;
+        }
         if (i === 4) {
             ctx.sheet(BMW.panel(ctx, drive, () => { ctx.sheet(page); }));
             return;
@@ -86,6 +91,7 @@ function panel(ctx, session, read, run, cancel, drive) {
             }
             s.labels.forEach((v, i) => button(i, i === 3 ? 'QR-код отчёта' : v, 56 + 376 * i, 397, 360, 84));
             if (drive) button(4, 'Сигналы BMW', 1044, 52, 260, 58);
+            if (light) button(5, 'Светофоры BMW', 734, 52, 290, 58);
             button(-1, 'Готово', 1324, 52, 220, 58);
             return targets;
         },
@@ -93,10 +99,10 @@ function panel(ctx, session, read, run, cancel, drive) {
     return page;
 }
 
-function attach(ctx, session, drive) {
+function attach(ctx, session, drive, light) {
     if (!(ctx.spec.screens || []).some((s) => s.name === 'NAV_DIAG')) return;
     const ui = ctx.ui;
-    let pending = null, summary = false, showingBMW = false;
+    let pending = null, summary = false, showingBMW = false, showingLights = false;
     function cancel() { pending = null; }
     function read() {
         const s = session.status();
@@ -110,7 +116,7 @@ function attach(ctx, session, drive) {
                 ? s.delivery + ' · данные на ' + Math.floor(s.deliveredSec / 60) + ':' +
                     ('0' + s.deliveredSec % 60).slice(-2) + ' от начала сеанса' : s.delivery,
             destination: s.host ? 'Сервер   ' + s.host : 'Сервер не настроен. Доступен локальный отчёт.',
-            enabled: [!s.running, !s.running && !!s.host, s.running, !ask && !!s.code].concat(drive ? [!ask] : []),
+            enabled: [!s.running, !s.running && !!s.host, s.running, !ask && !!s.code].concat(light ? [!!drive && !ask, !ask] : drive ? [!ask] : []),
             labels: [ask ? 'Отмена' : 'Локально · ' + DURATION,
                 ask ? 'Разрешить отправку' : 'С отправкой · ' + DURATION,
                 'Остановить', summary ? 'Скрыть подробности' : 'Показать результат'],
@@ -138,9 +144,10 @@ function attach(ctx, session, drive) {
         function cell(id, value) {
             if (last[id] !== value) { ui.text(id, value); last[id] = value; }
         }
-        const data = showingBMW ? BMW.native(drive) : null;
+        const data = showingLights ? Lights.native(light) : showingBMW ? BMW.native(drive) : null;
+        const recording = showingLights && light.read().active;
         if (drive) {
-            cell('BTN_NAV_BMW', showingBMW ? 'Назад к навигации' : 'Сигналы BMW');
+            cell('BTN_NAV_BMW', showingLights ? 'К сигналам BMW' : showingBMW ? 'Назад к навигации' : 'Сигналы BMW');
             if (ui.enabled && last.BMW !== !s.pending) { ui.enabled('BTN_NAV_BMW', !s.pending); last.BMW = !s.pending; }
         }
         if (data) {
@@ -154,29 +161,39 @@ function attach(ctx, session, drive) {
         }
         ACTIONS.forEach((action, i) => {
             const id = 'BTN_NAV_' + action;
-            cell(id, s.labels[i]);
-            const visible = (!showingBMW || i === 2) && s.enabled[i];
+            const openLights = showingBMW && light && i === 3;
+            const local = ['Запустить · 15 мин', 'Только локально', 'Остановить', 'Светофоры BMW'];
+            cell(id, showingLights ? local[i] : openLights ? 'Светофоры BMW' : s.labels[i]);
+            const visible = showingLights ? (i === 0 && !recording) || (i === 2 && recording) :
+                !!openLights || ((!showingBMW || i === 2) && s.enabled[i]);
             if (ui.enabled && last[action] !== visible) { ui.enabled(id, visible); last[action] = visible; }
         });
     }
     ACTIONS.forEach((action, i) => ui.onClick('BTN_NAV_' + action, () => {
+        if (showingLights) {
+            if (i === 0 && !light.read().active) light.start();
+            if (i === 2 && light.read().active) light.stop();
+            refresh(); return;
+        }
+        if (showingBMW && light && i === 3) { showingLights = true; refresh(); return; }
         if (showingBMW && i !== 2) return;
         run(i); refresh();
     }));
     if (drive) ui.onClick('BTN_NAV_BMW', () => {
-        if (!read().pending) showingBMW = !showingBMW;
+        if (showingLights) showingLights = false;
+        else if (!read().pending) showingBMW = !showingBMW;
         refresh();
     });
     ui.onClick('BTN_NAV_DIAG', () => {
-        cancel(); summary = false; showingBMW = false; last = {};
-        if (ctx.sheet && ctx.sheet(panel(ctx, session, read, run, cancel, drive))) return;
+        cancel(); summary = false; showingBMW = false; showingLights = false; last = {};
+        if (ctx.sheet && ctx.sheet(panel(ctx, session, read, run, cancel, drive, light))) return;
         refresh();
         return ui.open('NAV_DIAG');
     });
     ui.onVisible((name, on) => {
         if (name !== 'NAV_DIAG') return;
         if (on) refresh();
-        else { cancel(); showingBMW = false; }
+        else { cancel(); showingBMW = false; showingLights = false; }
     });
     if (ctx.loop) ctx.loop('NAV_DIAG', 1, refresh);
 }

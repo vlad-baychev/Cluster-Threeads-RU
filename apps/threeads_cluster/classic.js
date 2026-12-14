@@ -376,6 +376,9 @@ function build(th) {
     const cr=th.cr;
     housing(cr);
     th.analogue={};
+    cr.on('refused', (op, ref) => {
+        if (op === 'animate' && th.analogue.rpm && ref === th.analogue.rpm.ref) refusedRpm(th);
+    });
     ['rpm','speed'].forEach(function(key) {
         const tach=key==='rpm';
         const id=cr.asset({target:'panel',format:'r8',w:W,h:H,sampling:'bilinear'});
@@ -405,32 +408,75 @@ function update(th,key,n) {
     const state=valid ? (value>max ? 2 : 1) : 0;
     th.cr.uniform(dial.ref,'u_hand',[xy[0],xy[1],state,dial.tach?1:0]);
 }
-// Arrival times, not the number of frames, determine the indicated RPM.
-// Each new sample replaces the current destination. Interpolate RPM before
-// mapping it onto the 300 degree scale, including during rapid downshifts.
+// The CDS is change-driven. A short gap often follows a long one. Pace
+// the sweep for the recent longer gap and carry its current velocity into
+// the next segment. No extrapolation beyond the last measured RPM.
 function rpmAt(m, now) {
     if (!m.ms || now >= m.start + m.ms) return m.to;
-    return m.from + (m.to - m.from) * clamp((now - m.start) / m.ms);
+    const t = Math.max(0, now - m.start);
+    if (t < m.rise) return m.from + t * (m.entry + (m.cruise - m.entry) * t / (2 * m.rise));
+    const remaining = m.ms - t;
+    if (remaining < m.brake) return m.to - m.cruise * remaining * remaining / (2 * m.brake);
+    return m.to - m.cruise * (remaining - m.brake / 2);
+}
+function rpmVelocity(m, now) {
+    const t = now - m.start;
+    if (!m.ms || t < 0 || t >= m.ms) return 0;
+    if (t < m.rise) return m.entry + (m.cruise - m.entry) * t / m.rise;
+    return m.cruise * Math.min(1, (m.ms - t) / m.brake);
 }
 function rpmPlan(last, n, now) {
     const to = Number.isFinite(n) && n >= 0 ? Math.min(n, RPM_MAX + 1) : null;
-    if (last && last.to === to) {
+    const age = last ? now - last.received : Infinity;
+    const fresh = age >= 0 && age < 2000;
+    if (fresh && last.to === to) {
         last.received = now;
         return last;
     }
-    const age = last ? now - last.received : Infinity;
-    // Immediate first sample, stop, missing data and off-scale indication.
-    // Avoid re-running old transitions after a gap or a clock reset.
-    const blend = last && last.to != null && last.to <= RPM_MAX && to > 0 &&
-        to <= RPM_MAX && age >= 0 && age < 2000;
+    const blend = fresh && last.to != null && last.to <= RPM_MAX && to > 0 && to <= RPM_MAX;
     const from = blend ? rpmAt(last, now) : to;
-    const ms = from === to ? 0 : Math.max(32, Math.min(115, age));
-    return { from, to, start:now, received:now, ms };
+    const m = { from, to, start:now, received:now, ms:0 };
+    if (from === to) return m;
+    const dt = now - last.start;
+    const gap = dt > 320 ? 90 : Math.max(40, Math.min(210, dt));
+    m.gap = gap;
+    m.prevGap = dt > 320 ? 0 : last.gap || 0;
+    m.period = dt > 320 ? gap : Math.max(gap, m.prevGap, last.prevGap || 0,
+        (last.period || gap) * .8 + gap * .2);
+    const delta = to - from;
+    // Tiny fluctuations at idle are visible at the tip of a 263 px hand.
+    // Still settle exactly, including quarter-RPM readings.
+    const quiet = 170 - 4 * Math.abs(delta);
+    // Cruise through the expected arrival. Only brake if it is late.
+    m.ms = Math.round(Math.max(60, quiet, m.period + 12));
+    m.rise = Math.min(40, m.ms * .3);
+    m.brake = 12;
+    // Area under the velocity trapezoid equals the requested displacement.
+    // Limit the inherited velocity so a reversal never swings past a sample.
+    m.entry = delta * Math.min(1.6 / m.ms, Math.max(0, rpmVelocity(last, now) / delta));
+    m.cruise = (delta - m.entry * m.rise / 2) / (m.ms - (m.rise + m.brake) / 2);
+    return m;
+}
+
+// The renderer interpolates vec4 values linearly. Sample the arc in RPM
+// space so even a full 300-degree sweep travels through the graduations.
+// Integer ms, one animation per dial, no commands per display frame.
+function rpmKeys(m) {
+    const count = Math.min(m.ms, Math.max(Math.ceil(m.ms / 8), Math.ceil(Math.abs(m.to - m.from) / 48)));
+    const keys = [];
+    for (let i = 0; i <= count; i++) {
+        const t = Math.round(i * m.ms / count);
+        const xy = axis(sweep(rpmAt(m, m.start + t), true, false));
+        keys.push([t, +xy[0].toFixed(7), +xy[1].toFixed(7), 1, 1]);
+    }
+    return keys;
 }
 function stopRpm(th) {
     const d = th.analogue.rpm;
     if (d.timer) clearInterval(d.timer);
-    d.timer = null;
+    if (d.settle) clearTimeout(d.settle);
+    if (d.anim) th.cr.stop(d.ref, d.anim);
+    d.timer = d.settle = d.anim = null;
     d.moving = false;
 }
 function rpmStep(th) {
@@ -438,25 +484,57 @@ function rpmStep(th) {
     if (!m || !d.moving) return;
     const now = th.rpmNow();
     const done = now >= m.start + m.ms || now < m.start;
-    // Skip intermediate positions if the socket cannot drain. Never queue a
-    // series of old frames. Send the final reading even on a slow connection.
-    if (!done && th.cr.blocked) return;
+    if (!done && (th.cr.blocked || d.anim)) return;
+    // stop restores the underlying uniform. Set it before releasing the animation.
     update(th,'rpm',done ? m.to : rpmAt(m,now));
     if (done) stopRpm(th);
 }
-function setRpm(th, n) {
+function localSteps(th) {
     const d = th.analogue.rpm;
+    if (th.timers && !d.timer) d.timer = setInterval(() => rpmStep(th), 16);
+}
+function refusedRpm(th) {
+    const d = th.analogue.rpm;
+    d.localOnly = true;
+    if (!d.anim) return;
+    const m = d.motion, now = th.rpmNow();
+    update(th,'rpm',rpmAt(m,now));
+    stopRpm(th);
+    d.moving = now < m.start + m.ms;
+    if (d.moving) localSteps(th);
+}
+function setRpm(th, n) {
+    const d = th.analogue.rpm, cr = th.cr;
     const m = rpmPlan(d.motion, th.quarantine ? null : n, th.rpmNow());
     if (m === d.motion) return;
     d.motion = m;
-    d.moving = m.ms > 0;
-    if (!d.moving) {
-        stopRpm(th);
+    if (!m.ms) {
         update(th,'rpm',m.to);
-    } else if (th.timers && !d.timer) {
-        // Only a vec4 is sent. The plates, map and digital speed stay put.
-        d.timer = setInterval(() => rpmStep(th), 16);
+        stopRpm(th);
+        return;
     }
+    d.moving = true;
+    if (th.timers && cr.ready && !cr.blocked && !d.localOnly &&
+            typeof cr.animate === 'function' && typeof cr.stop === 'function') {
+        // A replaced animation starts at the old curve's current angle.
+        update(th,'rpm',m.from);
+        const id = cr.animate(d.ref, {property:'uniform',name:'u_hand',anim:d.anim,keys:rpmKeys(m)});
+        if (id) {
+            if (d.timer) clearInterval(d.timer);
+            if (d.settle) clearTimeout(d.settle);
+            d.timer = null;
+            d.anim = id;
+            d.settle = setTimeout(() => rpmStep(th), m.ms + 24);
+            return;
+        }
+        d.localOnly = true;
+    }
+    if (d.anim) {
+        update(th,'rpm',m.from);
+        stopRpm(th);
+        d.moving = true;
+    }
+    localSteps(th);
 }
 function auxiliary(th,key,n) {
     const dial=th.analogue[key];

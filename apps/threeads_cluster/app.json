@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Две темы для ID7. Threeads с картой слева и «Классика» с картой CarPlay между стрелочными шкалами. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.30",
+  "version": "0.22.32",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -100,6 +100,23 @@
     "de.bmw.infotainment.displaydata.DisplayDataServer2": {
       "_optional": "BMW Speed Limit Info, current display data, read only",
       "functionalLibraryData": "rs"
+    },
+    "de.bmw.dass.DisplayForesight": {
+      "_optional": "Local traffic light diagnostics, notifications only",
+      "displayForesight": "s"
+    },
+    "de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl": {
+      "_optional": "Local traffic light diagnostics, notifications only",
+      "displayForesight": "s"
+    },
+    "de.bmw.infotainment.fasus.FASuS": {
+      "_optional": "Local traffic light and assistance status diagnostics, read only",
+      "displayForesight2": "rs",
+      "statusIDriveFASExtended": "rs"
+    },
+    "de.bmw.environmentalmodel.TrafficLightRecognitionFrontCameraLegacy": {
+      "_optional": "Local traffic light camera diagnostics, notifications only",
+      "_broadcasts": ["RecognitionTrafficLightCamera"]
     },
     "de.bmw.dass.TrafficSignRecognition": {
       "_optional": "BMW DASS, current speed limit, listen only",

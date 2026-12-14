@@ -68,6 +68,7 @@ const reasons = {
 class BmwLimit {
     constructor(signals, now, changed, extractDisplay) {
         this.extractDisplay = extractDisplay;
+        this.observer = 0;
         this.signals = signals;
         this.now = now;
         this.changed = changed;
@@ -97,7 +98,7 @@ class BmwLimit {
             });
             if (s !== this.session) return;
             await this.signals.on(p, spec[1], (event) => {
-                if (s === this.session && s.available !== false) this.receive(s, event);
+                if (s === this.session && s.available !== false) this.receive(s, event, 'notify');
             });
             if (s !== this.session) return;
             s.ready = true;
@@ -111,13 +112,20 @@ class BmwLimit {
             this.changed();
         }
     }
-    receive(s, event) {
+    link() {
+        const s = this.session;
+        if (!s) return 'off';
+        if (s.failed) return 'error';
+        if (s.available === false) return 'down';
+        return s.ready && (s.available === true || s.events > 0) ? 'ok' : 'waiting';
+    }
+    receive(s, event, kind) {
         if (s.failed) return;
         s.serial++;
         s.events++;
         s.when = this.now();
         // Both views of DisplayDataServer2 share the same subscription and late-read guard.
-        if (s.mode === 'sli' && this.extractDisplay) s.extra = this.extractDisplay(event);
+        if (s.mode === 'sli' && this.extractDisplay) s.extra = this.extractDisplay(event, kind);
         s.value = decode(s.mode, event);
         s.reason = s.value ? null : reason(s.mode, event);
         if (s.value) s.accepted++;
@@ -129,14 +137,16 @@ class BmwLimit {
         if (!s.ready || s.pending || s.available === false || !s.proxy || !s.proxy.getValue ||
             (s.when != null && now - s.when < POLL_MS) || now < s.next) return;
         s.next = now + POLL_MS;
-        const serial = s.serial;
+        const serial = s.serial, observer = this.observer;
         s.pending = true;
         Promise.resolve().then(() => {
             if (this.session !== s || serial !== s.serial) return;
             return s.proxy.getValue(sources.sli[1], 1000);
         }).then((event) => {
             s.pending = false;
-            if (this.session === s && serial === s.serial && this.now() - now < 1000) this.receive(s, event);
+            // A read already in flight before a local session still belongs to SLI.
+            if (this.session === s && serial === s.serial && this.now() - now < 1000)
+                this.receive(s, event, observer === this.observer ? 'get' : null);
         }).catch(() => { s.pending = false; });
     }
     sync(mode) {
