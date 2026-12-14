@@ -14,7 +14,7 @@ const t = new Theme(cr, opts).build();
 const get = ref => cr.layers.get(ref);
 const dial = key => get(t.analogue[key].ref).uniforms;
 const hand = key => dial(key).u_hand;
-const advance = (s, r) => { now += 101; t.setValues(s, r); };
+const advance = (s, r) => { now += 101; t.setValues(s, r); now += 115; C.rpmStep(t); };
 assert.deepStrictEqual(t.mapHost, {target:'map',x:560,y:176,w:800,h:480,src_x:144,src_y:0,src_w:800,src_h:480,shown:true});
 assert.deepStrictEqual(get(t.refs.bg).uniforms.u_rect,[560,176,800,480]);
 assert.deepStrictEqual(get(t.refs.bg).uniforms.u_slant,[0,0,0,0]);
@@ -38,6 +38,18 @@ const angle=(k,n,state=1) => {
     assert.strictEqual(h[2],state);
     assert.strictEqual(h[3],k==='rpm'?1:0);
 };
+// The central housing on the photographed panel reaches into the old
+// speed row. Check the actual layer bounds, including the idle label.
+const speedRefs=t.refs.speed, bounds=ref=>get(ref).opts;
+for(const ref of [speedRefs.num,speedRefs.idle].concat(speedRefs.labels)) {
+    const b=bounds(ref);
+    assert(b.y>=150 && b.y+b.h<=t.v.turn.y-3);
+    assert(b.x>=830 && b.x+b.w<=C.boxes.cruise[0]);
+}
+assert(bounds(speedRefs.num).h>=60);
+assert(bounds(speedRefs.num).x+bounds(speedRefs.num).w<=bounds(speedRefs.labels[0]).x);
+assert(C.boxes.cruise[1]>=150 && C.boxes.cruise[1]+C.boxes.cruise[3]<t.v.turn.y);
+console.log('ok classic speed, units, startup and cruise below camera and above guidance');
 const start=cr.msgs.length;
 assert.strictEqual(t.v.gauges.rpm.max,5000);
 assert.strictEqual(t.v.gauges.rpm.red,L.B8.gauges.rpm.red);
@@ -46,8 +58,9 @@ advance(60,2000); angle('speed',96); angle('rpm',120);
 advance(75,2010); angle('speed',114); angle('rpm',120.6);
 const msgs=cr.msgs.length;
 advance(75,2010); assert.strictEqual(cr.msgs.length,msgs);
+t.setValues(75,2010);
 t.setValues(100,4000); angle('speed',114);
-now+=101; t.tick(); angle('speed',144); angle('rpm',240);
+now+=101; t.tick(); C.rpmStep(t); angle('speed',144); angle('rpm',240);
 advance(100,3000); angle('rpm',180);
 // Verify visible geometry on the actual R8 face, including the red arc at
 // 4400 and the unlit gap between two adjacent blocks.
@@ -79,13 +92,60 @@ for (const missing of [null,NaN,-1,Infinity]) {
     assert(!hand('speed')[2] && !hand('rpm')[2]);
     advance(0,1000); angle('rpm',60);
 }
+// Input at 20 Hz. Check sub-sample motion and a reversal before the
+// previous destination is reached, including a speed-only notification.
+t.clearRpm();
+t.setValues(70,1000); angle('rpm',60);
+now+=50; t.setValues(70,2000); angle('rpm',60);
+now+=10; C.rpmStep(t); angle('rpm',72);
+now+=5; t.setValues(71,2000,true);
+now+=5; C.rpmStep(t); angle('rpm',84);
+assert.strictEqual(t.analogue.rpm.motion.received,now-20);
+now+=5; t.setValues(71,500); C.rpmStep(t); angle('rpm',90);
+now+=16; C.rpmStep(t); angle('rpm',60);
+now+=16; C.rpmStep(t); angle('rpm',30);
+assert(!t.analogue.rpm.moving);
+now+=100; t.setValues(71,4500);
+now+=50; C.rpmStep(t);
+const mid=t.analogue.rpm.value;
+assert(mid>2000 && mid<2500);
+cr.blocked=true;
+now+=15; C.rpmStep(t);
+assert.strictEqual(t.analogue.rpm.value,mid);
+cr.blocked=false; now+=200; C.rpmStep(t); angle('rpm',270);
+now+=1; t.setValues(71,0); angle('rpm',0);
+now+=1; t.setValues(71,1400); assert(t.analogue.rpm.moving);
+t.setValues(71,null); assert(!hand('rpm')[2] && !t.analogue.rpm.moving);
+now+=200; C.rpmStep(t); assert(!hand('rpm')[2]);
+t.setValues(71,1000); angle('rpm',60);
+now+=200; t.setValues(71,2000);
+assert.strictEqual(t.analogue.rpm.motion.ms,115);
+now+=115; C.rpmStep(t); angle('rpm',120);
+console.log('ok classic RPM follows fresh samples on its own clock, no queued turns, no overshoot or stale hand');
 advance(76,1900);
 t.setTemps(-3,90); t.setTank(50);
 assert(Math.abs(dial('rpm').u_aux[0] - (-Math.cos(Math.PI/10))) < 1e-6);
 assert(Math.abs(dial('speed').u_aux[0] - (Math.cos(Math.PI/10))) < 1e-6);
 assert(!cr.msgs.slice(start).some(m=>m.op==='F'));
 assert.strictEqual(dial('rpm').u_aux[2],1);
+function ring(key,degrees) {
+    const face=get(t.analogue[key].ref);
+    const probe=C.sample(face.uniforms,get(face.binds.u_face).pixels);
+    const a=degrees*Math.PI/180, left=key==='rpm';
+    return probe(Math.floor((left?412:324)+(left?-1:1)*397*Math.cos(a))+.5,Math.floor(312+397*Math.sin(a))+.5);
+}
+const white=px=>px.every(x=>x>.95);
+const unlit=px=>px.slice(0,3).every(x=>x<.3);
+for(const k of ['rpm','speed']) {
+    assert(white(ring(k,29)) && unlit(ring(k,7)) && crimson(ring(k,18)),k);
+}
+t.setTemps(10,48); t.setTank(0);
+for(const k of ['rpm','speed']) assert(unlit(ring(k,34)) && crimson(ring(k,36)));
+t.setTemps(15,130); t.setTank(100);
+for(const k of ['rpm','speed']) assert(white(ring(k,2)) && white(ring(k,34)) && crimson(ring(k,0)));
 t.setTemps(14,null); t.setTank(null);
+for(const k of ['rpm','speed']) assert(unlit(ring(k,30)) && unlit(ring(k,0)));
+console.log('ok classic white oil and fuel arcs follow marks, end stops and missing values');
 assert(!dial('rpm').u_aux[2] && !dial('speed').u_aux[2]);
 console.log('ok classic marked speeds, 0-5000 rpm over 300 degrees, overrange, throttling, missing data, zero dynamic pixel uploads');
 t.setMedia({ show:true, title:'Тест', artist:'Радио' });
@@ -127,7 +187,12 @@ for(const l of layers) {
     assert(o.y+o.h<=660 || o.x+o.w<=1190 || o.x>=1450, JSON.stringify([o.x,o.y,o.w,o.h]));
 }
 console.log('ok classic after all BC pages and signs, '+layers.length+' layers, '+assets.length+' assets, '+memory+' bytes double buffered pixels');
+t.setValues(55,1900);
+now+=50; t.setValues(55,2100);
+assert(t.analogue.rpm.moving);
 cr.emit('quarantine','test');
+assert(!t.analogue.rpm.moving);
+now+=100; C.rpmStep(t);
 assert(!t.open && !hand('rpm')[2] && !hand('speed')[2]);
 advance(50,800); assert(!hand('speed')[2]);
 cr.emit('quarantine',''); cr.serviceHost('panel'); advance(10,1100);
