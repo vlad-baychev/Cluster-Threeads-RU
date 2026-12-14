@@ -14,7 +14,7 @@ const t = new Theme(cr, opts).build();
 const get = ref => cr.layers.get(ref);
 const dial = key => get(t.analogue[key].ref).uniforms;
 const hand = key => dial(key).u_hand;
-const advance = (s, r) => { now += 101; t.setValues(s, r); now += 115; C.rpmStep(t); };
+const advance = (s, r) => { now += 101; t.setValues(s, r); now += 222; C.rpmStep(t); };
 assert.deepStrictEqual(t.mapHost, {target:'map',x:560,y:176,w:800,h:480,src_x:144,src_y:0,src_w:800,src_h:480,shown:true});
 assert.deepStrictEqual(get(t.refs.bg).uniforms.u_rect,[560,176,800,480]);
 assert.deepStrictEqual(get(t.refs.bg).uniforms.u_slant,[0,0,0,0]);
@@ -60,7 +60,8 @@ const msgs=cr.msgs.length;
 advance(75,2010); assert.strictEqual(cr.msgs.length,msgs);
 t.setValues(75,2010);
 t.setValues(100,4000); angle('speed',114);
-now+=101; t.tick(); C.rpmStep(t); angle('speed',144); angle('rpm',240);
+now+=101; t.tick(); angle('speed',144);
+now+=121; C.rpmStep(t); angle('rpm',240);
 advance(100,3000); angle('rpm',180);
 // Verify visible geometry on the actual R8 face, including the red arc at
 // 4400 and the unlit gap between two adjacent blocks.
@@ -92,23 +93,29 @@ for (const missing of [null,NaN,-1,Infinity]) {
     assert(!hand('speed')[2] && !hand('rpm')[2]);
     advance(0,1000); angle('rpm',60);
 }
-// Input at 20 Hz. Check sub-sample motion and a reversal before the
-// previous destination is reached, including a speed-only notification.
+// Follow each ramp, including a change of direction before the target.
 t.clearRpm();
 t.setValues(70,1000); angle('rpm',60);
 now+=50; t.setValues(70,2000); angle('rpm',60);
-now+=10; C.rpmStep(t); angle('rpm',72);
+now+=10; C.rpmStep(t);
+const first=t.analogue.rpm.value;
+assert(first>1000 && first<1200);
 now+=5; t.setValues(71,2000,true);
-now+=5; C.rpmStep(t); angle('rpm',84);
+now+=5; C.rpmStep(t);
+assert(t.analogue.rpm.value>first && t.analogue.rpm.value<1400);
 assert.strictEqual(t.analogue.rpm.motion.received,now-20);
-now+=5; t.setValues(71,500); C.rpmStep(t); angle('rpm',90);
-now+=16; C.rpmStep(t); angle('rpm',60);
-now+=16; C.rpmStep(t); angle('rpm',30);
+now+=5; C.rpmStep(t);
+const pivot=t.analogue.rpm.value;
+t.setValues(71,500); C.rpmStep(t);
+assert.strictEqual(t.analogue.rpm.value,pivot);
+now+=16; C.rpmStep(t);
+assert(t.analogue.rpm.value<pivot && t.analogue.rpm.value>500);
+now+=50; C.rpmStep(t); angle('rpm',30);
 assert(!t.analogue.rpm.moving);
 now+=100; t.setValues(71,4500);
-now+=50; C.rpmStep(t);
+now+=80; C.rpmStep(t);
 const mid=t.analogue.rpm.value;
-assert(mid>2000 && mid<2500);
+assert(mid>1800 && mid<2500);
 cr.blocked=true;
 now+=15; C.rpmStep(t);
 assert.strictEqual(t.analogue.rpm.value,mid);
@@ -119,9 +126,46 @@ t.setValues(71,null); assert(!hand('rpm')[2] && !t.analogue.rpm.moving);
 now+=200; C.rpmStep(t); assert(!hand('rpm')[2]);
 t.setValues(71,1000); angle('rpm',60);
 now+=200; t.setValues(71,2000);
-assert.strictEqual(t.analogue.rpm.motion.ms,115);
-now+=115; C.rpmStep(t); angle('rpm',120);
+now+=150; C.rpmStep(t);
+assert(t.analogue.rpm.moving && t.analogue.rpm.value<2000);
+now+=72; C.rpmStep(t); angle('rpm',120);
 console.log('ok classic RPM follows fresh samples on its own clock, no queued turns, no overshoot or stale hand');
+
+// A frame counter alone missed the stops between RPM samples in 0.22.30.
+// At 1000 RPM/s each 16 ms interval should move by about 16 RPM.
+for (const gaps of [[50],[100],[200],[60,140],[20,180],[33,67,100]]) {
+    for (const dir of [-1,1]) {
+        let plan, prev, index=0, next=0;
+        const input = at => (dir===1 ? 1000 : 4000) + dir*at;
+        for (let at=0; at<=2800; at+=16) {
+            while (next<=at) {
+                const prevValue=plan && C.rpmAt(plan,next);
+                plan=C.rpmPlan(plan,input(next),next);
+                if (prevValue!=null) assert(Math.abs(C.rpmAt(plan,next)-prevValue)<1e-6);
+                next+=gaps[index++ % gaps.length];
+            }
+            const value=C.rpmAt(plan,at);
+            if (at>800) {
+                const step=dir*(value-prev);
+                assert(step>12 && step<20, gaps+' step '+step);
+                assert(dir*(input(at)-value)<Math.max.apply(null,gaps)+15);
+            }
+            assert(dir*(plan.to-value)>=-1e-6);
+            prev=value;
+        }
+        assert.strictEqual(C.rpmAt(plan,plan.start+222),plan.to);
+    }
+}
+console.log('ok classic even angular motion between irregular and sparse RPM notifications');
+let idlePlan;
+for (let i=0;i<80;i++) {
+    idlePlan=C.rpmPlan(idlePlan,800+[0,5,-2,-4,4,0,1,-1][i%8],i*50);
+    if(i>10) assert(Math.abs(C.rpmAt(idlePlan,i*50+49)-800)<2);
+}
+assert.strictEqual(C.rpmAt(idlePlan,4200),799);
+assert.strictEqual(C.rpmPlan(idlePlan,1200,6000).ms,0);
+assert.strictEqual(C.rpmPlan(idlePlan,1200,200).ms,0);
+console.log('ok classic quiet idle, exact endpoint, reset on clock change and stale sample');
 advance(76,1900);
 t.setTemps(-3,90); t.setTank(50);
 assert(Math.abs(dial('rpm').u_aux[0] - (-Math.cos(Math.PI/10))) < 1e-6);
@@ -223,5 +267,75 @@ for(const key of ['speed','rpm']) {
     plates.add(face);
 }
 assert.strictEqual(plates.size,2);
+// Capture the real client's animation messages without opening a socket.
+// Cover full-scale sweeps, replacement, exact settling and renderer refusal.
+const rpmDial=real.analogue.rpm, layer=client.layers.get(rpmDial.ref);
+const sent=[];
+client._write=packet=>sent.push(JSON.parse(packet.slice(5).toString()));
+client.ready=true;
+real.timers=true;
+real.setValues(75,0);
+now+=50; real.setValues(75,5000);
+const id=rpmDial.anim;
+assert(id>0 && !rpmDial.timer && rpmDial.settle);
+function keysForDial() {
+    assert.strictEqual(layer.anims.size,1);
+    const msg=layer.anims.get(id);
+    assert.strictEqual(msg.name,'u_hand');
+    assert.strictEqual(msg.property,'uniform');
+    assert.strictEqual(msg.interp,'linear');
+    assert.strictEqual(msg.loop,0);
+    const keys=msg.keys.split(' ').map(str=>str.split(/[:,]/).map(Number));
+    assert(keys.length>=2 && keys.length<=256 && keys[0][0]===0);
+    const m=rpmDial.motion;
+    assert.strictEqual(keys[keys.length-1][0],m.ms);
+    for(let i=0;i<keys.length;i++) {
+        const [at,x,y,shown,tach]=keys[i];
+        assert(keys[i].length===5 && shown===1 && tach===1 && Number.isInteger(at));
+        if(i>0) assert(at>keys[i-1][0]);
+        const r=C.rpmAt(m,m.start+at)*Math.PI/3000;
+        assert(Math.abs(x+Math.sin(r))<1e-6 && Math.abs(y-Math.cos(r))<1e-6);
+        if(i===0) continue;
+        // The service interpolates each component between keys. Even at
+        // 300 degrees of travel an interpolated hand must not cut across.
+        const prev=keys[i-1], mx=(prev[1]+x)/2, my=(prev[2]+y)/2;
+        const midAngle=C.rpmAt(m,m.start+(at+prev[0])/2)*Math.PI/3000;
+        assert(Math.hypot(mx+Math.sin(midAngle),my-Math.cos(midAngle))*263 < 1);
+    }
+}
+keysForDial();
+now+=25;
+const atTurn=C.rpmAt(rpmDial.motion,now);
+real.setValues(75,600);
+assert.strictEqual(rpmDial.motion.from,atTurn);
+assert.strictEqual(rpmDial.anim,id);
+keysForDial();
+assert.strictEqual(sent.filter(m=>m.op==='animate').length,2);
+assert.strictEqual(sent.filter(m=>m.op==='stop').length,0);
+now+=230; C.rpmStep(real);
+assert(!rpmDial.anim && !rpmDial.settle && !layer.anims.size && rpmDial.value===600);
+assert.strictEqual(sent[sent.length-1].op,'stop');
+assert.strictEqual(sent[sent.length-2].name,'u_hand');
+console.log('ok classic native animation keeps one id, follows long arcs, restores exact endpoint before stop');
+now+=50; real.setValues(75,2300);
+assert(rpmDial.anim); real.clearRpm();
+assert(!layer.anims.size && !rpmDial.moving && rpmDial.value===null);
+real.setValues(75,900); now+=50; real.setValues(75,2600);
+assert(rpmDial.anim);
+client.emit('disconnected');
+assert(!rpmDial.anim && !rpmDial.settle && !layer.anims.size && rpmDial.value===null);
+real.setValues(75,1000); now+=50; real.setValues(75,1800);
+client.emit('refused','animate',real.analogue.speed.ref);
+assert(rpmDial.anim);
+now+=20;
+client._event({ev:'error',op:'animate',ref:rpmDial.ref,reason:'unsupported'});
+assert(rpmDial.localOnly && rpmDial.timer && !rpmDial.anim && !layer.anims.size);
+assert(rpmDial.value>1000 && rpmDial.value<1800);
+now+=260; C.rpmStep(real);
+assert(rpmDial.value===1800 && !rpmDial.timer);
+now+=50; real.setValues(75,2300);
+assert(rpmDial.timer && !rpmDial.anim);
 real.stop();
+assert(!rpmDial.timer && !rpmDial.settle);
+console.log('ok classic native playback cancelled on invalid or disconnected data, timer fallback on refusal');
 console.log('ok classic quarantine and disconnect, mph and real client buffers with sockets closed');
