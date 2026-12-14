@@ -8,28 +8,30 @@ const W = 736, H = 624, CX = 412, CY = 312, Y = 34, RAD = Math.PI / 180;
 const RPM_MAX = 5000;
 const sign = { x: 713, y: 439, w: 72, h: 72 };
 const boxes = {
-    cruise: [1054, 119, 202, 43], next: [1141, 449, 66, 100],
+    cruise: [1057, 159, 181, 39], next: [1141, 449, 66, 100],
     side: [680, 524, 196, 36], ban: [sign.x, sign.y, sign.w, sign.h], bc: [798, 249, 324, 318]
 };
 function layout(base) {
     const b = base.bc;
+    // The camera housing on the G05 obscures the top centre down to about
+    // y=140. Keep the whole speed row below it, including units and startup.
     const speed = Object.assign({}, base.gauges.speed, {
-        box: { x: 829, y: 117, w: 224, h: 50 },
-        num: { x: 829, y: 117, w: 150, h: 50, align: 1 }, max: 300,
-        label: { x: 990, y: 136, w: 63, h: 25, text: 'km/h', align: 'left', color: '#dde3eb' },
-        idle: Object.assign({}, base.gauges.speed.idle, { x: 850, y: 114, w: 220, em: 38 })
+        box: { x: 834, y: 150, w: 216, h: 60 },
+        num: { x: 834, y: 150, w: 145, h: 60, align: 1 }, max: 300,
+        label: { x: 989, y: 175, w: 63, h: 25, text: 'km/h', align: 'left', color: '#dde3eb' },
+        idle: Object.assign({}, base.gauges.speed.idle, { x: 850, y: 152, w: 200, em: 36 })
     });
     return Object.assign({}, base, {
         name: 'Classic', slant: null, media: null,
         map: { x: 560, y: 176, w: 800, h: 480, r: 28, vig: 44,
             crop: { src_x: 144, src_y: 0, src_w: 800, src_h: 480 } },
         gauges: { speed, rpm: Object.assign({}, base.gauges.rpm, { max: RPM_MAX }) },
-        clock: Object.assign({}, base.clock, { right: 713, w: 120, y: 48, em: 34 }),
-        temps: { ext: Object.assign({},base.temps.ext,{ right: 1329, y: 48, w: 137, em: 34 }), oil: base.temps.oil },
+        clock: Object.assign({}, base.clock, { right: 705, w: 120, y: 58, em: 34 }),
+        temps: { ext: Object.assign({},base.temps.ext,{ right: 1334, y: 58, w: 126, em: 34 }), oil: base.temps.oil },
         info: Object.assign({}, base.info, { em: 30, y: 663 }),
         warn: Object.assign({}, base.warn, { right: 550, maxW: 480, cy: 684, em: 26 }),
-        turn: { x: 715, y: 188, w: 490, h: 84 },
-        shade: { x: 578, y: 176, w: 764, h: 186, a: 0.82, withCard: true },
+        turn: { x: 715, y: 220, w: 490, h: 84 },
+        shade: { x: 578, y: 176, w: 764, h: 222, a: 0.82, withCard: true },
         noPhone: Object.assign({},base.noPhone, { x: 766, w: 388, y: 382, em: 24 }),
         bc: { card: Object.assign({},b.card, { x: 798, y: 249 }),
             dots: b.dots.map(d => [d[0] - 253, d[1] + 25]),
@@ -232,7 +234,7 @@ function plate(tach, u, ru, red) {
     }
     return out;
 }
-// Only the two hands move. u_hand.z is 0 for no sample, 1 in range, 2 at
+// Only uniform values change while driving. u_hand.z is 0 for no sample, 1 in range, 2 at
 // overrun. Values above the printed scale stay at the end and light the hub.
 const FS = `#version 100
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -253,9 +255,17 @@ void main(){
     if(r>305.5){
         float a=dot(p,u_aux.xy);
         float b=abs(dot(p,vec2(-u_aux.y,u_aux.x)));
-        float f=clamp(min(min(a-356.,395.-a),5.-b)+.5,0.,1.)*u_aux.z;
+        // Fill from 50 C / reserve towards the live mark. Use the same
+        // direction as the marker so the arc cannot drift from the scale.
+        float side=step(0.,p.x*u_aux.x);
+        float base=.58778525*r-p.y;
+        float track=clamp(min(5.-abs(r-397.),min(p.y,base))+.5,0.,1.)*side;
+        float level=clamp(p.y-u_aux.y*r+.5,0.,1.)*u_aux.z;
+        float f=clamp(min(min(a-362.,403.-a),3.7-b)+.5,0.,1.)*u_aux.z;
         if((t>.5 && abs(p.y)<18.) || (t<.5 && p.y>r*.546)) col*=vec3(1.,.12,.17);
-        gl_FragColor=vec4(mix(col,vec3(1.,.014,.135),f),max(f,max(step(.006,v),clamp(306.5-r,0.,1.))));
+        col=mix(col,mix(vec3(.20,.215,.23),vec3(1.),level),track);
+        float alpha=max(track,max(step(.006,v),clamp(306.5-r,0.,1.)));
+        gl_FragColor=vec4(mix(col,vec3(1.,.014,.135),f),max(f,alpha));
         return;
     }
     if(t>.5 && p.x>0. && p.y>=r*u_aux.w-3. && p.y<r*.513 && r>237. && r<283.){
@@ -284,9 +294,14 @@ function sample(u, pixels) {
         let R=v, G=v*.986+.009, B=v*.975+.017;
         if(r>305.5) {
             const d=p*a[0]+q*a[1], k=Math.abs(q*a[0]-p*a[1]);
-            const f=clamp(Math.min(d-356,395-d,5-k)+.5)*a[2];
+            const track=p*a[0]>=0 ? clamp(Math.min(5-Math.abs(r-397),q,.58778525*r-q)+.5) : 0;
+            const level=clamp(q-a[1]*r+.5)*a[2];
+            const f=clamp(Math.min(d-362,403-d,3.7-k)+.5)*a[2];
             if(h[3]?Math.abs(q)<18:q>r*.546) { G*=.12; B*=.17; }
-            return [R+(1-R)*f,G+(.014-G)*f,B+(.135-B)*f,Math.max(f,v>=.006?1:clamp(306.5-r))];
+            R+=(.20+.80*level-R)*track;
+            G+=(.215+.785*level-G)*track;
+            B+=(.23+.77*level-B)*track;
+            return [R+(1-R)*f,G+(.014-G)*f,B+(.135-B)*f,Math.max(f,track,v>=.006?1:clamp(306.5-r))];
         }
         if(h[3] && p>0 && q>=r*a[3]-3 && q<r*.513 && r>237 && r<283) {
             const z=clamp((v-.15)/.4), f=z*z*(3-2*z);
@@ -332,7 +347,13 @@ function housing(cr) {
                 // of the map where CarPlay puts its vehicle marker.
                 const mask=clamp((d-557)/136)*clamp((y-555)/88);
                 const dim=clamp((330-r)/27)*.73;
-                const f=Math.max(dim,clamp((695-d)/130)*clamp((y-562)/76)*(1-mask));
+                // The speed row overlaps the upper edge of the CarPlay video.
+                const header=clamp((238-y)/44);
+                if (header>0) {
+                    const tone=Math.round((14+12*(1-Math.abs(dy)/360))*(1-clamp((342-r)/44)*.84));
+                    px[i4]=tone; px[i4+1]=tone+1; px[i4+2]=tone+3;
+                }
+                const f=Math.max(header,dim,clamp((695-d)/130)*clamp((y-562)/76)*(1-mask));
                 px[i4+3]=Math.round(255*f);
                 continue;
             }
@@ -366,11 +387,11 @@ function build(th) {
         auxiliary(th,key,null);
     });
     // The thin red trim steps down beside the camera cutout.
-    const c=new graphics.Canvas(864,20);
-    const line=[[75,2],[185,2],[190,3],[193,6],[195,12],[198,15],[202,16],[662,16],[666,15],[669,12],[671,6],[674,3],[679,2],[789,2]];
+    const c=new graphics.Canvas(864,44);
+    const line=[[90,3],[168,3],[174,5],[193,36],[197,39],[201,40],[663,40],[667,39],[671,36],[690,5],[696,3],[774,3]];
     c.polyline(line,5,[240,12,39,34]);
     c.polyline(line,2,'#de2136');
-    const rail=cr.image({target:'panel',klass:'content',z:1,x:528,y:93,w:864,h:20,iw:864,ih:20,fps:1});
+    const rail=cr.image({target:'panel',klass:'content',z:1,x:528,y:102,w:864,h:44,iw:864,ih:44,fps:1});
     cr.pixels(rail,null,Buffer.from(c.d.buffer));
 }
 function update(th,key,n) {
@@ -383,6 +404,59 @@ function update(th,key,n) {
     const xy=axis(sweep(value||0,dial.tach,mph));
     const state=valid ? (value>max ? 2 : 1) : 0;
     th.cr.uniform(dial.ref,'u_hand',[xy[0],xy[1],state,dial.tach?1:0]);
+}
+// Arrival times, not the number of frames, determine the indicated RPM.
+// Each new sample replaces the current destination. Interpolate RPM before
+// mapping it onto the 300 degree scale, including during rapid downshifts.
+function rpmAt(m, now) {
+    if (!m.ms || now >= m.start + m.ms) return m.to;
+    return m.from + (m.to - m.from) * clamp((now - m.start) / m.ms);
+}
+function rpmPlan(last, n, now) {
+    const to = Number.isFinite(n) && n >= 0 ? Math.min(n, RPM_MAX + 1) : null;
+    if (last && last.to === to) {
+        last.received = now;
+        return last;
+    }
+    const age = last ? now - last.received : Infinity;
+    // Immediate first sample, stop, missing data and off-scale indication.
+    // Avoid re-running old transitions after a gap or a clock reset.
+    const blend = last && last.to != null && last.to <= RPM_MAX && to > 0 &&
+        to <= RPM_MAX && age >= 0 && age < 2000;
+    const from = blend ? rpmAt(last, now) : to;
+    const ms = from === to ? 0 : Math.max(32, Math.min(115, age));
+    return { from, to, start:now, received:now, ms };
+}
+function stopRpm(th) {
+    const d = th.analogue.rpm;
+    if (d.timer) clearInterval(d.timer);
+    d.timer = null;
+    d.moving = false;
+}
+function rpmStep(th) {
+    const d = th.analogue.rpm, m = d.motion;
+    if (!m || !d.moving) return;
+    const now = th.rpmNow();
+    const done = now >= m.start + m.ms || now < m.start;
+    // Skip intermediate positions if the socket cannot drain. Never queue a
+    // series of old frames. Send the final reading even on a slow connection.
+    if (!done && th.cr.blocked) return;
+    update(th,'rpm',done ? m.to : rpmAt(m,now));
+    if (done) stopRpm(th);
+}
+function setRpm(th, n) {
+    const d = th.analogue.rpm;
+    const m = rpmPlan(d.motion, th.quarantine ? null : n, th.rpmNow());
+    if (m === d.motion) return;
+    d.motion = m;
+    d.moving = m.ms > 0;
+    if (!d.moving) {
+        stopRpm(th);
+        update(th,'rpm',m.to);
+    } else if (th.timers && !d.timer) {
+        // Only a vec4 is sent. The plates, map and digital speed stay put.
+        d.timer = setInterval(() => rpmStep(th), 16);
+    }
 }
 function auxiliary(th,key,n) {
     const dial=th.analogue[key];
@@ -407,4 +481,4 @@ function media(th) {
     th.cr.set(th.refs.track,{visible:!!txt});
     th.trackShown=txt;
 }
-module.exports={layout,turnCard,sign,boxes,shade,build,update,auxiliary,media,sweep,FS,sample};
+module.exports={layout,turnCard,sign,boxes,shade,build,update,auxiliary,media,sweep,FS,sample,rpmPlan,rpmAt,setRpm,rpmStep,stopRpm};

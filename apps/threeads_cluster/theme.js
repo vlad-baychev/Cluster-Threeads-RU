@@ -85,6 +85,7 @@ class Theme extends EventEmitter {
         this.art = o.art || require('./art');
         this.log = o.log || { info() {}, warn() {} };
         this.now = o.now || Date.now;
+        if (this.classic) this.rpmNow = o.mono || this.now;
         this.refs = {};
         this.open = false;
         this.placement = null;
@@ -195,6 +196,7 @@ class Theme extends EventEmitter {
         });
         cr.on('disconnected', () => {
             if (this.classic) {
+                this.clearRpm();
                 this.pending = { speed: null, rpm: null }; this._flush();
                 this.setTank(null); this.setTemps(null, null);
             }
@@ -220,6 +222,7 @@ class Theme extends EventEmitter {
         });
         cr.on('quarantine', (reason) => {
             if (this.classic && reason) {
+                this.clearRpm();
                 this.pending = { speed: null, rpm: null }; this._flush();
                 this.setTank(null); this.setTemps(null, null);
             }
@@ -554,7 +557,7 @@ class Theme extends EventEmitter {
     }
 
     setLateral(value) {
-        const cr = this.cr, b = this.classic ? { x: 652, y: 118, w: 168, h: 52 } : LateralArt.box;
+        const cr = this.cr, b = this.classic ? { x: 678, y: 156, w: 152, h: 47 } : LateralArt.box;
         let ref = this.refs.lateral;
         if (!value || this.quarantine || this.carSt) {
             if (ref && this.lateralKey) cr.set(ref, { visible: false });
@@ -1442,11 +1445,17 @@ class Theme extends EventEmitter {
     }
 
     /**
-     * The car's values: km/h, rpm (null = unknown). Sends only visible changes, at most MAX_HZ/s.
+     * The numeric readouts use MAX_HZ. Classic moves the hand independently
+     * on each actual RPM sample, never on a speed event carrying cached RPM.
      */
-    setValues(speed, rpm) {
+    setValues(speed, rpm, speedOnly) {
+        if (this.classic && !speedOnly) Classic.setRpm(this, rpm);
         this.pending = { speed: U.speed(speed, this.u), rpm: rpm };
         if (this.now() - this.lastSend >= 1000 / MAX_HZ) this._flush();
+    }
+
+    clearRpm() {
+        if (this.classic) Classic.setRpm(this, null);
     }
 
     _flush() {
@@ -1457,7 +1466,6 @@ class Theme extends EventEmitter {
             if (this.quarantine || !Number.isFinite(p.speed) || p.speed < 0) p.speed = null;
             if (this.quarantine || !Number.isFinite(p.rpm) || p.rpm < 0) p.rpm = null;
             Classic.update(this, 'speed', p.speed);
-            Classic.update(this, 'rpm', p.rpm);
         }
         this._gauge('speed', p.speed);
         this._gauge('rpm', p.rpm);
@@ -1570,6 +1578,7 @@ class Theme extends EventEmitter {
     }
 
     stop() {
+        if (this.classic) Classic.stopRpm(this);
         if (this.signTick) { clearInterval(this.signTick); this.signTick = null; }
         this._carTimer(false);
         if (this.fadeTick) { clearInterval(this.fadeTick); this.fadeTick = null; }

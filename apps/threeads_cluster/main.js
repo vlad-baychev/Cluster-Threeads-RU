@@ -116,13 +116,19 @@ function engine(ctx) {
         const trip = new Trip();   // 0.20.0: the last drive, under the car picture when the engine stops
         car.onSample((d) => {
             st.speed = d.speed; st.rpm = d.rpm;
-            if (!d.demo && car.rpmSample && st.rpmSample !== car.rpmSample) {
+            const newRpm = !d.demo && car.rpmSample && st.rpmSample !== car.rpmSample;
+            if (newRpm) {
                 st.rpmSample = car.rpmSample;
                 st.rpmAt = nav.mono();
                 cockpit.engine('rpm', st.rpm);
             }
             trip.speed(d.speed, Date.now());
-            if (theme) theme.setValues(d.speed, d.rpm);
+            if (theme) {
+                if (theme.classic && !d.demo) {
+                    const sample = car.rpmSample;
+                    theme.setValues(d.speed, sample ? sample.value : null, !!sample && !newRpm);
+                } else theme.setValues(d.speed, d.rpm);
+            }
         });
 
         // guidance: the turn (nav.js) and the destination; street names never reach the log
@@ -603,7 +609,8 @@ function engine(ctx) {
                 cr = new ClusterRender(ctx.spec.id, SOCKET);
                 const opts = { log: log, units: settings.get('units') || 'metric', pressure: settings.get('pressure'),
                     lang: lang(), car: carPic(), classic: classic() };
-                if (!opts.classic) {
+                if (opts.classic) opts.mono = nav.mono;
+                else {
                     opts.mapSize = settings.get('mapsize');
                     opts.mapPosition = settings.get(L.mapPositionKey(opts.mapSize));
                     opts.turnPosition = settings.get('turnPosition');
@@ -662,6 +669,12 @@ function engine(ctx) {
                 if (leaving !== st.leaving) { st.leaving = leaving; if (leaving) log.info('engine off and a door opened: map closed'); }
                 // 0.22.12: "With a phone, engine off too": a phone connected keeps the map with the engine off and a door open
                 const phoneKeeps = settings.get('mapwin') === 'phoneoff' && st.phone === true;
+                // Speed events continue to carry old RPM after a lost or invalid
+                // engine sample. Use the same freshness limit as the RPM digits.
+                if (theme.classic && !car.demoActive) {
+                    const age = nav.mono() - st.rpmAt;
+                    if (!car.rpmSample || !(age >= 0 && age < 2000)) theme.clearRpm();
+                }
                 theme.setReady(phoneKeeps ? true : drive === false && !leaving ? true : drive);
                 theme.tick();
                 if (n % 4 === 0 && bcOn()) flowTick(Date.now());
