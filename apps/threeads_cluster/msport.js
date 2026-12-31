@@ -1,0 +1,248 @@
+'use strict';
+// M Sport. Fixed 1:1 video, independent from the adjustable Threeads viewport.
+// The camera notch and the native BMW mode/gear aperture are never covered.
+const Classic = require('./classic');
+const U = require('./units');
+const S = require('./shaders');
+const baked = require('./msport_art');
+const zlib = require('zlib');
+const sign = {x:1644,y:152,w:80,h:80};
+const assist = {x:224,y:77,w:152,h:47};
+const boxes = {
+    cruise:[387,81,181,39], next:[1742,149,66,100],
+    side:[205,605,196,36], ban:[sign.x,sign.y,sign.w,sign.h], bc:[280,216,324,318]
+};
+function layout(base) {
+    const v = Classic.layout(base), g = v.gauges.speed;
+    v.name = 'M Sport';
+    v.map = {x:52,y:138,w:816,h:480,r:0,vig:0,crop:{src_x:136,src_y:0,src_w:816,src_h:480}};
+    g.box = {x:748,y:426,w:356,h:90};
+    g.num = {x:748,y:426,w:273,h:78,align:1};
+    g.label = {x:1029,y:465,w:76,h:32,text:'km/h',align:'center',color:'#c3ddff'};
+    g.idle = Object.assign({},g.idle,{x:808,y:434,w:233,em:37});
+    v.clock = Object.assign({},v.clock,{right:706,y:74});
+    v.temps.ext = Object.assign({},v.temps.ext,{right:1312,y:74});
+    v.turn = {x:202,y:187,w:490,h:84};
+    v.shade = {x:70,y:146,w:707,h:235,a:.9,withCard:true};
+    v.bc.card.x=280; v.bc.card.y=216;
+    v.bc.car.x-=518; v.bc.car.y-=33;
+    return v;
+}
+function decode(key) {
+    const a=baked[key];
+    return {w:a[0],h:a[1],d:zlib.inflateSync(Buffer.from(a[2],'base64')),aspect:a[0]/13/a[1]};
+}
+function digitAtlas() { return decode('speed'); }
+function gear(th,value) {
+    const s=th.sport;
+    if (!s) return;
+    if (typeof value !== 'string' || !/^(?:[PNR]|D[1-8])$/.test(value)) value=null;
+    if (value===s.gear) return;
+    s.gear=value;
+    const codes=[99,99,99,99];
+    if (value) for(let i=0;i<value.length;i++) codes[i]='D12345678PRN-'.indexOf(value[i]);
+    th.cr.uniform(s.gearRef,'u_text',codes);
+    th.cr.uniform(s.gearRef,'u_fmt',[value?value.length:0,.5,s.gearAspect]);
+}
+// One program for the three parallel scales. A missing measurement is -1.
+// The white line locates the measurement, including zero and the top stop.
+const FS=`#version 100
+precision mediump float;
+varying vec2 v_uv;
+uniform vec2 u_rev;
+uniform vec2 u_aux;
+void main(){
+    float rise=492.0-504.0*v_uv.y;
+    float x=688.0*v_uv.x-14.0-0.56*rise;
+    if(x<160.0){
+        float edge=min(x,106.0-x);
+        float delta=rise-u_rev.x*480.0;
+        float cap=min(edge,min(rise,480.0-rise));
+        float a=smoothstep(-1.0,1.0,cap)*(1.0-smoothstep(0.0,24.0,delta));
+        float shine=1.0-smoothstep(1.0,42.0,abs(x-38.0));
+        vec3 col=vec3(.69+.31*shine,.012+.06*shine,.109+.06*shine);
+        if(x>83.0) col*=.67;
+        float band=1.0-smoothstep(4.0,24.0,abs(delta));
+        float lit=smoothstep(-6.0,-4.0,edge)*band;
+        vec3 hot=mix(vec3(1.,.04,.16),vec3(1.,.99,1.),1.0-smoothstep(5.0,15.0,abs(delta)));
+        gl_FragColor=vec4(mix(col,hot,band),max(a,lit)*u_rev.y);
+    }else{
+        float level=x<440.0?u_aux.x:u_aux.y;
+        float xx=x<440.0?x-338.0:x-530.0;
+        float rail=min(min(xx,24.0-xx),min(rise,192.0-rise));
+        float mark=rise-level*192.0;
+        float a=smoothstep(-1.,1.,rail)*(1.0-smoothstep(-.5,.5,mark));
+        float tip=smoothstep(-6.,-4.,min(xx,24.0-xx))*(1.0-smoothstep(2.,3.,abs(mark)));
+        gl_FragColor=vec4(mix(vec3(.94,.97,1.),vec3(1.,.06,.15),tip),max(a,tip)*step(0.,level));
+    }
+}`;
+// Same coordinates and transfer function in the desktop compositor.
+function smooth(a,b,n) { const t=Math.max(0,Math.min(1,(n-a)/(b-a))); return t*t*(3-2*t); }
+function sample(u) {
+    return function(px,py) {
+        const rise=492-py, x=px-14-.56*rise;
+        if(x<160) {
+            const edge=Math.min(x,106-x), d=rise-u.u_rev[0]*480;
+            const a=smooth(-1,1,Math.min(edge,rise,480-rise))*(1-smooth(0,24,d));
+            const shine=1-smooth(1,42,Math.abs(x-38)), k=x>83 ? .67 : 1;
+            const b=1-smooth(4,24,Math.abs(d)), hot=1-smooth(5,15,Math.abs(d));
+            return [(.69+.31*shine)*k*(1-b)+b,(.012+.06*shine)*k*(1-b)+(.04+.95*hot)*b,
+                (.109+.06*shine)*k*(1-b)+(.16+.84*hot)*b,Math.max(a,smooth(-6,-4,edge)*b)*u.u_rev[1]];
+        }
+        const level=u.u_aux[x<440?0:1], xx=x<440?x-338:x-530;
+        const rail=Math.min(xx,24-xx,rise,192-rise), d=rise-level*192;
+        const tip=smooth(-6,-4,Math.min(xx,24-xx))*(1-smooth(2,3,Math.abs(d)));
+        return [.94+.06*tip,.97-.91*tip,1-.85*tip,level<0?0:Math.max(smooth(-1,1,rail)*(1-smooth(-.5,.5,d)),tip)];
+    };
+}
+function auxiliary(th,key,value) {
+    const s=th.sport, oil=key==='rpm';
+    const ok=Number.isFinite(value)&&(oil?value>=-40&&value<=200:value>=0&&value<=100);
+    const normalized=ok?Math.max(0,Math.min(1,oil?(value-50)/80:value/100)):-1;
+    if (s.aux[oil?0:1]===normalized) return;
+    s.aux[oil?0:1]=normalized;
+    th.cr.uniform(s.ref,'u_aux',s.aux.slice());
+}
+function send(th,n) {
+    const value=n==null?null:Math.min(1,n/5000), s=th.sport;
+    if(s.rev===value) return;
+    s.rev=value;
+    th.cr.uniform(s.ref,'u_rev',[value||0,value==null?0:1]);
+}
+function stopRpm(th) {
+    const s=th.sport;
+    if (!s) return;
+    if (s.timer) clearTimeout(s.timer);
+    if (s.anim) th.cr.stop(s.ref,s.anim);
+    s.timer=s.anim=null;
+    s.moving=false;
+}
+function rpmStep(th) {
+    const s=th.sport, m=s.motion, now=th.rpmNow();
+    if (!s.moving) return;
+    if(now>=m.start+m.ms || now<m.start) {
+        send(th,m.to); stopRpm(th);
+    } else {
+        if(!s.anim && !th.cr.blocked) send(th,Classic.rpmAt(m,now));
+        if(th.timers) s.timer=setTimeout(()=>rpmStep(th),16);
+    }
+}
+function setRpm(th,n) {
+    const s=th.sport, cr=th.cr;
+    const m=Classic.rpmPlan(s.motion,th.quarantine?null:n,th.rpmNow());
+    if(m===s.motion) return;
+    s.motion=m;
+    if(!m.ms) { send(th,m.to); stopRpm(th); return; }
+    if(s.timer) clearTimeout(s.timer);
+    s.moving=true;
+    if (th.timers && cr.ready && !cr.blocked && !s.local && cr.animate && cr.stop) {
+        const steps=Math.ceil(m.ms/8), keys=[];
+        for(let i=0;i<=steps;i++){
+            const t=Math.round(m.ms*i/steps);
+            keys.push([t,+(Classic.rpmAt(m,m.start+t)/5000).toFixed(6),1]);
+        }
+        send(th,m.from);
+        const id=cr.animate(s.ref,{property:'uniform',name:'u_rev',anim:s.anim,keys});
+        if(id) {
+            s.anim=id;
+            s.timer=setTimeout(()=>rpmStep(th),m.ms+24);
+            return;
+        }
+        s.local=true;
+    }
+    if(s.anim) { send(th,m.from); stopRpm(th); s.moving=true; }
+    rpmStep(th);
+}
+
+// One localized static plate, one small changing BC readout. Upload the
+// latter only on changed displayed values and only while it is visible.
+function label(th,c,text,cx,top,w,h,color) {
+    const d=th.art.label(text,w,h,color||'#ffffff','center');
+    c.blit({w,h,d},cx-w/2,top);
+}
+function trip(th) {
+    const s=th.sport, b=th.bcState;
+    if(!s || !b || !s.trip) return;
+    if(s.mapVisible!==th.open) {
+        th.cr.set(s.glass,{visible:!th.open});
+        s.mapVisible=th.open;
+    }
+    const visible=!th.open && !th.bcCentered && !th.cardVis && !th.quarantine && th.ready!==false;
+    if(!visible) {
+        if(s.tripShown) th.cr.set(s.trip,{visible:false});
+        s.tripShown=false;
+        return;
+    }
+    const u=th.u, ru=th.lang==='ru', c=U.inst(b.inst,u), avg=U.cons(b.cons,u);
+    const ok=c && Number.isFinite(c.n) && c.n>=0;
+    const num=x=>Number.isFinite(x)&&x>=0?x.toFixed(1):'–';
+    const dist=x=>Number.isFinite(x)&&x>=0?String(Math.round(x)):'–';
+    const unit=ru&&!u.gal?'л/100 км':u.gal?'mpg':'l/100 km';
+    const instant=ok && c.u==='l/h' ? (ru?'л/ч':'l/h') : ok && c.u==='gal/h'?'gal/h':unit;
+    const speed=ru && u.speed==='km/h'?'км/ч':u.speed;
+    const strings=[ok?num(c.n):'–',instant,num(avg)+' '+unit,dist(U.speed(b.speed,u))+' '+speed];
+    const key=strings.join('|');
+    if(s.tripKey!==key) {
+        const cv=new th.art.Canvas(464,272), muted='#9ec6ff';
+        label(th,cv,ru?'Текущий расход':'Current consumption',232,5,424,33,'#c4ddff');
+        label(th,cv,strings[0],185,54,208,69);
+        label(th,cv,strings[1],348,84,138,29,muted);
+        cv.roundRect(27,147,410,6,3,'#334d80');
+        if(ok && c.n>0) cv.roundRect(27,147,Math.max(6,410*Math.min(1,c.n/(u.gal?60:instant===unit?20:5))),6,3,'#f4faff');
+        label(th,cv,ru?'Средний расход':'Average use',116,186,225,24,muted);
+        label(th,cv,ru?'Средняя скорость':'Average speed',345,186,226,24,muted);
+        label(th,cv,strings[2],116,220,226,30);
+        label(th,cv,strings[3],345,220,224,30);
+        cv.roundRect(231,188,2,58,1,'#365aa4');
+        th.cr.pixels(s.trip,null,Buffer.from(cv.d.buffer));
+        s.tripKey=key;
+    }
+    if(!s.tripShown) th.cr.set(s.trip,{visible:true});
+    s.tripShown=true;
+}
+function build(th) {
+    const cr=th.cr, m=th.v.map, s=th.sport={aux:[-1,-1]};
+    const glass=decode('glass'), plate=decode('plate');
+    const bg=cr.image({target:'panel',klass:'content',z:1,x:m.x,y:m.y,w:m.w,h:m.h,iw:glass.w,ih:glass.h,sampling:'bilinear',fps:1});
+    cr.pixels(bg,null,glass.d);
+    s.glass=bg; s.mapVisible=false;
+    // The full-resolution rim masks the video corners. It ends before the native BMW strip.
+    const shell=decode('shell');
+    const fascia=cr.image({target:'panel',klass:'content',z:2,x:48,y:134,w:shell.w*2,h:shell.h*2,
+        iw:shell.w,ih:shell.h,sampling:'bilinear',fps:1});
+    cr.pixels(fascia,null,shell.d);
+    const cv=new th.art.Canvas(plate.w,plate.h);
+    cv.d.set(plate.d);
+    const tag=(txt,x,y,w,h,tone)=>label(th,cv,txt,x-1120,y-72,w,h,tone);
+    const ru=th.lang==='ru';
+    tag(ru?'об/мин × 1000':'RPM × 1000',1445,73,170,22,'#f7d8df');
+    for(let i=0;i<3;i++) {
+        const y=575-i*96, dx=i*53.76;
+        tag(String(Math.round(U.temp(50+i*40,th.u))),1443+dx,y,56,24,i===2?'#ff5257':'#dee6f3');
+        tag(['R','1/2','1/1'][i],1634+dx,y,56,24,i===0?'#ff5257':'#dee6f3');
+    }
+    tag('°'+th.u.temp,1472,350,42,23,'#d7e5fd');
+    const rim=cr.image({target:'panel',klass:'content',z:2,x:1120,y:72,w:plate.w,h:plate.h,iw:plate.w,ih:plate.h,fps:1});
+    cr.pixels(rim,null,Buffer.from(cv.d.buffer));
+    s.ref=cr.effect({target:'panel',klass:'content',z:3,x:1136,y:96,w:688,h:504,fs:FS});
+    cr.uniform(s.ref,'u_aux',s.aux.slice());
+    send(th,null);
+    cr.on('refused',(op,ref)=>{
+        if(op!=='animate'||ref!==s.ref) return;
+        s.local=true;
+        if(!s.anim) return;
+        stopRpm(th); s.moving=true; rpmStep(th);
+    });
+    const font=decode('gear');
+    const asset=cr.asset({target:'panel',format:'r8',w:font.w,h:font.h,sampling:'bilinear'});
+    cr.pixels(asset,null,font.d);
+    s.gearRef=cr.effect({target:'panel',klass:'overlay',z:2,x:800,y:255,w:292,h:120,fs:S.DIGITS_FS});
+    s.gearAspect=font.aspect;
+    cr.bind(s.gearRef,'u_font',asset);
+    cr.uniform(s.gearRef,'u_size',[292,120]);
+    cr.uniform(s.gearRef,'u_color',[1,1,1,1]);
+    gear(th,null);
+    s.trip=cr.image({target:'panel',klass:'overlay',z:1,x:191,y:232,w:464,h:272,iw:464,ih:272,fps:4,visible:false});
+}
+module.exports={layout,boxes,assist,sign,digitAtlas,build,gear,trip,auxiliary,FS,sample,setRpm,rpmStep,stopRpm,
+    turnCard:Classic.turnCard,shade:Classic.shade,media:Classic.media};

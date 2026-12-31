@@ -96,6 +96,7 @@ function drawEffect(cv, l, cr) {
     else if (o.fs === require('./classic').FS) {
         fn = require('./classic').sample(u,cr.layers.get(l.binds.u_face).pixels);
     }
+    else if (o.fs === require('./msport').FS) fn = require('./msport').sample(u);
     else if (o.fs === S.DIGITS_FS) {
         const a = cr.layers.get(l.binds.u_font);
         fn = S.js.digits(u, { w: a.opts.w, h: a.opts.h, d: a.pixels });

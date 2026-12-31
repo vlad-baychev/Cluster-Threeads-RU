@@ -1,8 +1,8 @@
 {
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
-  "description": "Две темы для ID7. Threeads с картой слева и «Классика» с картой CarPlay между стрелочными шкалами. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.32",
+  "description": "Три темы для ID7. Threeads, «Классика» и M Sport с тахометром до 5000 об/мин. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
+  "version": "0.22.33",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -66,6 +66,11 @@
     "de.bmw.infrastructure.VehicleCondition": {
       "_optional": "car state: without READY (engine off, driver out of the car) the map window closes, listen-only",
       "VehicleCondition": "s"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "M Sport gear display, notifications only",
+      "_instances": "1",
+      "statusGearboxDrive": "s"
     },
     "de.bmw.infotainment.navigation.guiding.Guidance": {
       "_optional": "turn card: route state, BMW navigation turns, lanes, time remaining to the destination",
@@ -276,7 +281,8 @@
       "markDefault": true,
       "options": [
         ["threeads", "Threeads"],
-        ["classic", "Classic · centred map"]
+        ["classic", "Classic · centred map"],
+        ["msport", "M Sport · 5000 rpm"]
       ]
     },
     {

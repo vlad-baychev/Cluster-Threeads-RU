@@ -10,8 +10,9 @@ function isPositionKey(key) {
 }
 
 // Independent of the older "classic" map size, which is an option in Threeads.
-function isClassic(settings) {
-    return settings.get('clusterStyle') === 'classic';
+function style(settings) {
+    const id = settings.get('clusterStyle');
+    return id === 'classic' || id === 'msport' ? id : 'threeads';
 }
 
 // Coordinates in the kit's 1600 x 520 page, between the tab strip and the button bar.
@@ -76,7 +77,7 @@ function attach(ctx, settings) {
     const sizeText = () => settings.display('mapsize');
     const position = () => L.mapPosition(size(), settings.get(L.mapPositionKey(size())));
     function run(command) {
-        if (isClassic(settings)) return;
+        if (style(settings) !== 'threeads') return;
         if (command === 'step') { step = STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]; return; }
         const key = L.mapPositionKey(size()), saved = settings.get(key);
         const next = L.moveMap(size(), saved, command, step);
@@ -88,15 +89,16 @@ function attach(ctx, settings) {
         ui.text(commands.step.id, label(commands.step));
     }
     function syncStyle() {
-        const fixed = isClassic(settings);
-        if (ui.enabled) ui.enabled('BTN_MAP_POS', !fixed);
-        ui.text('BTN_MAP_POS', fixed ? RU['Map centred'] : menu.title);
+        const selected = style(settings);
+        if (ui.enabled) ui.enabled('BTN_MAP_POS', selected === 'threeads');
+        ui.text('BTN_MAP_POS', selected === 'classic' ? RU['Map centred'] :
+            selected === 'msport' ? RU['Map fixed'] : menu.title);
     }
     Object.keys(commands).forEach((key) => {
         ui.onClick(commands[key].id, () => { run(key); refresh(); });
     });
     ui.onClick('BTN_MAP_POS', () => {
-        if (isClassic(settings)) return;
+        if (style(settings) !== 'threeads') return;
         if (ctx.sheet && ctx.sheet(positionSheet(menu, commands, position, sizeText, label, run))) return;
         refresh();
         return ui.open('MAP_POS');
@@ -109,4 +111,4 @@ function attach(ctx, settings) {
     syncStyle();
 }
 
-module.exports = { attach, isPositionKey, isClassic };
+module.exports = { attach, isPositionKey, style };

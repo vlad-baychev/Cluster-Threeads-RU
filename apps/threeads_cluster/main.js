@@ -88,7 +88,7 @@ function engine(ctx) {
         };
         // 0.17.0: the language of the texts (setting "Language", i18n.js)
         const lang = () => I.of(settings.get('lang'));
-        const classic = () => MapControls.isClassic(settings);
+        const style = () => MapControls.style(settings);
         const tr = (x) => I.tr(lang(), x);
         const readable = (x) => lang() === 'ru' ? T.clean(I.status('ru', x)) : T.ascii(x);
         const quantity = (x) => I.quantity(lang(), x);
@@ -97,7 +97,12 @@ function engine(ctx) {
         const st = { on: false, ready: false, texts: false, cuts: false, map: '', quarantine: '', card: 'no route',
             destKeys: '', speed: null, rpm: null, err: '', consAvg: null, consRaw: '', range: undefined, ext: null, oil: null,
             bc: 0, bcN: 0, inst: null, tank: null, tyres: null, target: null, avgSpeed: null };
-        let cr = null, theme = null, timer = null, standstill = null;
+        let cr = null, theme = null, timer = null, standstill = null, gear = null;
+        function resetGear() {
+            if (!gear) return;
+            gear.reset();
+            theme.setGear(null);
+        }
 
         // car values: always read (even with the theme off), so the screen shows that they arrive
         // temperatures (B6): oil (CDS, with speed and rpm) and outside (EnvironmentalInformation, sent only
@@ -134,12 +139,12 @@ function engine(ctx) {
             }
             trip.speed(d.speed, Date.now());
             if (theme) {
-                if (theme.classic && !d.demo) {
+                if ((theme.classic || theme.msport) && !d.demo) {
                     const sample = car.rpmSample;
                     theme.setValues(d.speed, sample ? sample.value : null, !!sample && !newRpm);
                 } else theme.setValues(d.speed, d.rpm);
             }
-        });
+        }, resetGear);
 
         // guidance: the turn (nav.js) and the destination; street names never reach the log
         // 0.8.17: phone connected to CarPlay (CarPlayManager.entryButtonSetup: 15 connected, 0 not).
@@ -564,10 +569,6 @@ function engine(ctx) {
             }
         }
 
-        // gear and mode are no longer read (0.3.4): not shown since 0.3.2, and since they were read (0.3.0) a black
-        // square appeared on the right that disappears while the gear changes
-
-
         // 0.9.0: the car's warnings (Check Control) on the theme: our panel covers the BMW message, so we draw it ourselves,
         // discreetly, between the date and the bottom row (Figma 119:2). warn.js picks what is shown; always read (even with the theme off)
         const ccw = new Warn();
@@ -617,9 +618,11 @@ function engine(ctx) {
             if (theme) return;
             try {
                 cr = new ClusterRender(ctx.spec.id, SOCKET);
+                const selected = style();
                 const opts = { log: log, units: settings.get('units') || 'metric', pressure: settings.get('pressure'),
-                    lang: lang(), car: carPic(), classic: classic() };
-                if (opts.classic) opts.mono = nav.mono;
+                    lang: lang(), car: carPic(), classic: selected === 'classic' };
+                if (selected === 'msport') opts.msport = true;
+                if (opts.classic || opts.msport) opts.mono = nav.mono;
                 else {
                     opts.mapSize = settings.get('mapsize');
                     opts.mapPosition = settings.get(L.mapPositionKey(opts.mapSize));
@@ -648,6 +651,14 @@ function engine(ctx) {
             st.turnSource = 'none';
             const states = Standstill.observe(ctx.signals, nav.mono);
             standstill = states;
+            // Threeads and Classic keep BMW's own gear display. Only M Sport listens.
+            if (theme.msport) {
+                const current = require('./msport_gear').observe(ctx.signals, nav.mono);
+                gear = current;
+                const clear = () => { if (gear === current) resetGear(); };
+                cr.on('disconnected', clear);
+                theme.on('quarantine', clear);
+            }
             cr.on('ready', () => { st.ready = true; st.texts = !!cr.texts; st.cuts = !!cr.cuts; log.info('cluster-render: connected (text ' + st.texts + ', cutout ' + st.cuts + ')'); render(); });
             cr.on('disconnected', () => { states.reset(); stopIndicators(); limits.hide(); reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
             cr.on('refused', (op, ref, reason) => {
@@ -668,8 +679,13 @@ function engine(ctx) {
                 if (drive === false && st.drive !== false) limits = new CameraLimit();
                 if (drive !== st.drive) { st.drive = drive; log.info('car state: ' + cond + (drive === false ? ' (map closed)' : '')); }
                 refreshLimit(drive);
-                if (drive === false || !st.ready || !st.texts || st.quarantine) states.reset();
+                const inactive = drive === false || !st.ready || !st.texts || st.quarantine;
+                if (inactive) states.reset();
                 theme.setStandstill(states.current());
+                if (gear) {
+                    if (inactive || car.demoActive || settings.get('demo') === 'on') resetGear();
+                    else theme.setGear(gear.current());
+                }
                 trip.ready(drive, Date.now());
                 if (drive === false) theme.setTrip(trip.last ? { km: trip.last.km, min: trip.last.min, cons: st.consAvg } : null);
                 // 0.20.4: engine off, the map stays until a door opens (the user: "only when I open the door"); then the
@@ -681,7 +697,7 @@ function engine(ctx) {
                 const phoneKeeps = settings.get('mapwin') === 'phoneoff' && st.phone === true;
                 // Speed events continue to carry old RPM after a lost or invalid
                 // engine sample. Use the same freshness limit as the RPM digits.
-                if (theme.classic && !car.demoActive) {
+                if ((theme.classic || theme.msport) && !car.demoActive) {
                     const age = nav.mono() - st.rpmAt;
                     if (!car.rpmSample || !(age >= 0 && age < 2000)) theme.clearRpm();
                 }
@@ -718,6 +734,7 @@ function engine(ctx) {
             limits.hide();
             clearInterval(timer); timer = null;
             if (standstill) { standstill.stop(); standstill = null; }
+            if (gear) { resetGear(); gear.stop(); gear = null; }
             try { theme.stop(); } catch (e) { log.warn('stop: ' + e); }
             theme = null; cr = null;
             st.on = false; st.ready = false; st.map = '';
@@ -738,15 +755,16 @@ function engine(ctx) {
 
         // Recreate the host and mask together when the map rectangle changes.
         function themeKey() {
-            const fixed = classic();
-            const keys = [settings.get('units'), settings.get('pressure'), lang(), fixed];
-            if (!fixed) keys.push(settings.get('mapsize'), settings.get('turnPosition'));
+            const selected = style();
+            const keys = [settings.get('units'), settings.get('pressure'), lang(), selected];
+            if (selected === 'threeads') keys.push(settings.get('mapsize'), settings.get('turnPosition'));
             return keys.join('|');
         }
         let lastKey = themeKey();
         settings.onChange((key) => {
+            if (key === 'demo') resetGear();
             if (MapControls.isPositionKey(key)) {
-                if (theme && !classic() && key === L.mapPositionKey(settings.get('mapsize'))) theme.setMapPosition(settings.get(key));
+                if (theme && style() === 'threeads' && key === L.mapPositionKey(settings.get('mapsize'))) theme.setMapPosition(settings.get(key));
                 return;
             }
             hudSettings();
@@ -933,7 +951,9 @@ function engine(ctx) {
             const cv = screen.canvas(W, H).clear(t.bg);
             const ok = '#45c46b', warn = '#e5b83a', bad = '#e5534b';
             if (consent() === 'ask') { consentPage(cv, t); await ui.image('MAIN_GFX', cv); return; }
-            cv.text(tr(classic() ? 'Classic' : 'Cluster theme'), 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
+            const selected = style();
+            const heading = selected === 'msport' ? 'M Sport' : tr(selected === 'classic' ? 'Classic' : 'Cluster theme');
+            cv.text(heading, 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
             const cam = cameraStatus(), assist = lateral.status(lang() === 'ru');
             const detail = (msg, y) => cv.text(msg, W * 0.59, y, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
             if (cam) detail(cam, assist ? 45 : 67);
