@@ -64,7 +64,9 @@ function close(p) {
 
 /** Notification-only fallback. The caller arbitrates against the BMW display. */
 class Monitor {
-    constructor(signals, now) {
+    constructor(signals, now, trace, changed) {
+        this.trace = trace;
+        this.changed = changed;
         this.signals = signals;
         this.now = now;
         this.session = null;
@@ -109,8 +111,16 @@ class Monitor {
                     return;
                 }
                 s.sample = { state, at, count, request };
+                if (this.trace) this.trace.longitudinal(v, s.sample);
+                // Two brief requests can fall between consecutive panel ticks.
+                // Run normal source arbitration on changes, never on a repeat.
+                const last = prev && prev.request;
+                if (this.changed && s.ready && (!prev || state !== prev.state ||
+                    !!last !== !!request || (last && request &&
+                    (last.raw !== request.raw || last.unit !== request.unit)))) this.changed();
             });
             s.ready = true;
+            if (s.sample && this.changed) this.changed();
         } catch (e) {
             if (s !== this.session) return;
             s.failed = true;

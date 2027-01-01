@@ -70,7 +70,8 @@ const reasons = {
 
 /** Own exactly one read-only subscription, only while the panel is active. */
 class BmwLimit {
-    constructor(signals, now, changed, extractDisplay) {
+    constructor(signals, now, changed, extractDisplay, allowGetter) {
+        this.allowGetter = allowGetter;
         this.extractDisplay = extractDisplay;
         this.observer = 0;
         this.signals = signals;
@@ -102,9 +103,18 @@ class BmwLimit {
                 this.changed();
             });
             if (s !== this.session) return;
-            await this.signals.on(p, spec[1], (event) => {
-                if (s === this.session && s.available !== false) this.receive(s, event, 'notify');
-            });
+            try {
+                await this.signals.on(p, spec[1], (event) => {
+                    if (s === this.session && !s.readOnly && s.available !== false) this.receive(s, event, 'notify');
+                });
+            } catch (e) {
+                // Both display generations have an independent getter. Keep
+                // the existing bounded poll when only the subscription failed.
+                if (s.mode === 'dass' || !this.allowGetter || !this.allowGetter() ||
+                    typeof p.getValue !== 'function') throw e;
+                s.readOnly = true;
+                s.retryAt = this.now() + s.retryDelay;
+            }
             if (s !== this.session) return;
             s.ready = true;
             this.changed();
@@ -173,7 +183,9 @@ class BmwLimit {
         const prev = this.session, now = this.now();
         // Retry failed setup on a normal panel tick. A new session prevents a
         // callback retained by the closed proxy from updating its replacement.
-        if (!prev || (prev.failed && now >= prev.retryAt)) {
+        const noAnswer = prev && prev.readOnly && !fresh(prev, now);
+        if (!prev || ((prev.failed || noAnswer) && now >= prev.retryAt)) {
+            if (noAnswer) this.stop();
             const retryDelay = prev ? Math.min(MAX_RETRY_MS, prev.retryDelay * 2) : STALE_MS;
             this.session = { mode, retryDelay, events: 0, accepted: 0, when: null, next: 0, value: null };
             this.start(this.session);

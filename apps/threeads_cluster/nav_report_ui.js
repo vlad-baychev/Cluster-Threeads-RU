@@ -138,13 +138,14 @@ function attach(ctx, session, drive, light) {
         else summary = !summary;
     }
     // Only update changed HMI cells while the native menu is visible.
-    let last = {};
+    let last = {}, limChoice = null;
     function refresh() {
         const s = read();
         function cell(id, value) {
             if (last[id] !== value) { ui.text(id, value); last[id] = value; }
         }
         const data = showingLights ? Lights.native(light) : showingBMW ? BMW.native(drive) : null;
+        limChoice = data && data.check && data.check.ready ? data.check : null;
         const recording = showingLights && light.read().active;
         if (drive) {
             cell('BTN_NAV_BMW', showingLights ? 'К сигналам BMW' : showingBMW ? 'Назад к навигации' : 'Сигналы BMW');
@@ -163,9 +164,10 @@ function attach(ctx, session, drive, light) {
             const id = 'BTN_NAV_' + action;
             const openLights = showingBMW && light && i === 3;
             const local = ['Запустить · 15 мин', 'Только локально', 'Остановить', 'Светофоры BMW'];
-            cell(id, showingLights ? local[i] : openLights ? 'Светофоры BMW' : s.labels[i]);
+            const checkLim = i === 0 && limChoice;
+            cell(id, checkLim ? limChoice.label : showingLights ? local[i] : openLights ? 'Светофоры BMW' : s.labels[i]);
             const visible = showingLights ? (i === 0 && !recording) || (i === 2 && recording) :
-                !!openLights || ((!showingBMW || i === 2) && s.enabled[i]);
+                !!checkLim || !!openLights || ((!showingBMW || i === 2) && s.enabled[i]);
             if (ui.enabled && last[action] !== visible) { ui.enabled(id, visible); last[action] = visible; }
         });
     }
@@ -173,6 +175,10 @@ function attach(ctx, session, drive, light) {
         if (showingLights) {
             if (i === 0 && !light.read().active) light.start();
             if (i === 2 && light.read().active) light.stop();
+            refresh(); return;
+        }
+        if (showingBMW && i === 0) {
+            if (limChoice) limChoice.confirm();
             refresh(); return;
         }
         if (showingBMW && light && i === 3) { showingLights = true; refresh(); return; }

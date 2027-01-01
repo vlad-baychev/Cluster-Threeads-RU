@@ -53,9 +53,9 @@ class PanelDiag {
     }
     sample(input, now) {
         const t = input.theme, source = input.source, mode = input.mode;
-        this.M[source === 'menu' || source === 'player' ? source : source === 'carplay' ? 'player' : 'empty']++;
+        this.M[source === 'menu' || source === 'player' ? source : source === 'carplay' || source === 'list' ? 'player' : 'empty']++;
         if (t && source !== 'none') {
-            if (t.fixed && t.warnIn) this.M.warning++;
+            if (t.fixed && t.warnIn && !t.trackShown) this.M.warning++;
             else if (t.fixed ? t.trackShown : t.media && t.media.show && !(t.bcState && t.bcState.mode)) this.M.visible++;
             else if (t.bcState && t.bcState.mode) this.M.bc++;
         }
@@ -115,7 +115,7 @@ class PanelDiag {
                 if (row.state === 'select') a.select++;
                 if (row.speed) {
                     a.number++;
-                    if (links.mode === 'dass' || !v || !c.hasLdm) this.Q.dassShown++;
+                    if (row.speedSource === 'dass' || links.mode === 'dass' || !v || !c.hasLdm) this.Q.dassShown++;
                     else this.Q.primaryShown++;
                 }
                 else if (links.mode === 'legacy') return;

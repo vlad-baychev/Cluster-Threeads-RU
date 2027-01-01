@@ -2,6 +2,7 @@
 // M Sport. Fixed 1:1 video, independent from the adjustable Threeads viewport.
 // The camera notch and the native BMW mode/gear aperture are never covered.
 const Classic = require('./classic');
+const Music = require('./sport_music');
 const U = require('./units');
 const S = require('./shaders');
 const baked = require('./msport_art');
@@ -18,7 +19,8 @@ const boxes = {
 function layout(base) {
     const v = Classic.layout(base), g = v.gauges.speed;
     v.name = 'M Sport';
-    v.map = {x:8,y:138,w:864,h:480,r:0,vig:0,crop:{src_x:168,src_y:0,src_w:864,src_h:480}};
+    // BG_FS uses smoothstep(0, vig, ...). Keep edges distinct even without a visible vignette.
+    v.map = {x:8,y:138,w:864,h:480,r:0,vig:0.5,crop:{src_x:168,src_y:0,src_w:864,src_h:480}};
     g.box = {x:788,y:249,w:320,h:136};
     g.num = {x:788,y:249,w:320,h:92,align:.5};
     g.label = {x:902,y:349,w:92,h:34,text:'km/h',align:'center',color:'#c3ddff'};
@@ -252,6 +254,21 @@ function build(th) {
     gear(th,null);
     s.trip=cr.image({target:'panel',klass:'overlay',z:1,x:191,y:232,w:464,h:272,iw:464,ih:272,fps:4,visible:false});
 }
+// A speed sign belongs to one identified SpeedCAM event. Never use the
+// current BMW road sign or the driver's LIM setting as its camera limit.
+const SPEEDCAM_LABELS = {
+    speed: ['Скорость', 'Speed'],
+    stop: ['Стоп-линия', 'Stop line'],
+    red: ['На красный', 'Red light'],
+    section: ['Участок', 'Section'],
+    lane: ['Полоса', 'Lane'],
+    traffic: ['Контроль', 'Traffic'],
+    mobile: ['Мобильная', 'Mobile']
+};
+function speedcamType(event) {
+    return event.source === 'speedcam' && typeof event.type === 'string' &&
+        Object.prototype.hasOwnProperty.call(SPEEDCAM_LABELS, event.type) ? SPEEDCAM_LABELS[event.type] : null;
+}
 // The lower left is clear of the turn, lanes, route marker and bottom readouts.
 // No layer is allocated until the first verified event on a live map.
 function cameraText(event, ru) {
@@ -262,45 +279,78 @@ function cameraText(event, ru) {
     if (!Number.isInteger(m) || m < 1 || m > 2000) return null;
     const length = m < 1000 ? m + (ru ? ' м' : ' m') :
         (m / 1000).toFixed(1).replace('.', ru ? ',' : '.') + (ru ? ' км' : ' km');
+    const type = speedcamType(event);
+    if (type) return [type[ru ? 0 : 1], length];
     return [event.kind === 'point' ? (ru ? 'Камера' : 'Camera') : (ru ? 'До участка' : 'Zone ahead'), length];
 }
-function routeCamera(th, event) {
+function routeCamera(th, event, light) {
     const s = th.sport;
     if (!s || s.cameraFailed) return;
-    const text = cameraText(event, th.lang === 'ru'), key = text && text.join('|');
-    if (!text) {
-        if (s.cameraKey) th.cr.set(s.cameraRef,{visible:false});
-        s.cameraKey = null;
+    const ru = th.lang === 'ru', text = cameraText(event, ru);
+    const speedcam = text && speedcamType(event);
+    const limit = speedcam && Number.isInteger(event.limit) && event.limit > 0 && event.limit <= 250 ? event.limit : null;
+    const over = limit !== null && event.over === true;
+    const key = text && text.join('|') + (speedcam ? '|' + event.type + '|' + (limit || '') + '|' + (over ? 1 : 0) : '');
+    const m = light && light.metres;
+    const signal = Number.isInteger(m) && m > 0 && m <= 500 ?
+        [ru ? 'Светофор' : 'Lights', m + (ru ? ' м' : ' m')] : null;
+    const lightKey = signal && signal.join('|'), wasVisible = s.cameraKey || s.lightKey;
+    if (!text && !signal) {
+        if (wasVisible) th.cr.set(s.cameraRef,{visible:false});
+        s.cameraKey = s.lightKey = null;
         return;
     }
-    if (s.cameraKey === key) return;
-    const w=212, h=78;
+    if (s.cameraKey === key && s.lightKey === lightKey) return;
+    const w=212, h=162;
     if (!s.cameraRef) s.cameraRef = th.cr.image({target:'panel',klass:'overlay',z:5,
-        x:94,y:487,w,h,iw:w*2,ih:h*2,sampling:'bilinear',visible:false});
+        x:94,y:403,w,h,iw:w*2,ih:h*2,sampling:'bilinear',visible:false});
     if (!s.cameraRef) { s.cameraFailed=true; return; }
     let gfx;
     try { gfx=require('./kit/canvas'); } catch(e) { gfx=require('../../kit/runtime/canvas'); }
-    const c=new gfx.ScaledCanvas(w,h,2), amber='#ffbf52', dark='#081322';
+    const c=new gfx.ScaledCanvas(w,h,2), amber='#ffbf52', dark='#081322', white='#f8fbff';
     c.clear([0,0,0,0]);
-    c.card(1,1,w-2,h-2,12,[[0,[14,25,40,248]],[1,[4,10,19,247]]]);
-    c.strokeRoundRect(1,1,w-2,h-2,12,1,'#405268');
-    c.strokeRoundRect(17,21,44,31,5,3,amber);
-    c.circle(42,36,10,amber); c.circle(42,36,7,dark);
-    c.circle(42,36,3.8,amber); c.circle(24,28,2,amber);
-    c.line(39,53,39,59,3,amber); c.line(28,59,50,59,3,amber);
-    c.line(74,14,74,64,1,'#354554');
-    const label={literal:true,align:'center',font:'label'};
-    c.text(text[0],142,28,21,amber,label);
-    c.text(text[1],142,63,event.kind==='inside'?24:34,'#f8fbff',{literal:true,align:'center',font:'bold'});
+    function card(y, lines, color, size, stripe) {
+        c.card(1,y+1,w-2,76,12,[[0,[14,25,40,248]],[1,[4,10,19,247]]]);
+        c.strokeRoundRect(1,y+1,w-2,76,12,1,'#405268');
+        c.line(74,y+14,74,y+64,1,'#354554');
+        if (stripe) c.roundRect(11,y+1,w-22,4,2,stripe);
+        const label={literal:true,align:'center',font:'label'};
+        const em=stripe && c.textWidth(lines[0],21,label)>126 ? 18 : 21;
+        c.text(lines[0],142,y+28,em,color,label);
+        c.text(lines[1],142,y+63,size,white,{literal:true,align:'center',font:'bold'});
+    }
+    if (signal) {
+        // A neutral symbol indicates a junction only, never permission to proceed.
+        const y=text ? 0 : 84;
+        card(y,signal,white,34);
+        c.strokeRoundRect(25,y+12,27,54,9,3,white);
+        for (const cy of [24,39,54]) c.circle(38.5,y+cy,4.7,white);
+    }
+    if (text) {
+        const stripe=speedcam && (over?'#ff3e4b':'#ffd13a');
+        card(84,text,over?'#ff897f':amber,event.kind==='inside'?24:34,stripe);
+        if (limit !== null) {
+            const size=limit<100 ? 34 : 28;
+            c.circle(38,124,29,'#ffffff');
+            c.arc(38,124,23.5,29,0,360,'#db231e');
+            c.text(String(limit),38,124+size*.36,size,'#101318',{font:'bold',literal:true,align:'center'});
+        } else {
+            c.strokeRoundRect(17,105,44,31,5,3,amber);
+            c.circle(42,120,10,amber); c.circle(42,120,7,dark);
+            c.circle(42,120,3.8,amber); c.circle(24,112,2,amber);
+            c.line(39,137,39,143,3,amber); c.line(28,143,50,143,3,amber);
+        }
+    }
     const d=c.canvas.d;
     if (!th.cr.pixels(s.cameraRef,null,Buffer.from(d.buffer,d.byteOffset,d.length))) {
         routeCamera(th,null);
         s.cameraFailed=true;
         return;
     }
-    if (!s.cameraKey) th.cr.set(s.cameraRef,{visible:true});
+    if (!wasVisible) th.cr.set(s.cameraRef,{visible:true});
     s.cameraKey=key;
+    s.lightKey=lightKey;
 }
 
 module.exports={routeCamera,cameraText,layout,boxes,assist,sign,limits,oilLevel,digitAtlas,build,gear,trip,auxiliary,FS,sample,setRpm,rpmStep,stopRpm,
-    turnCard:Classic.turnCard,shade:Classic.shade,media:Classic.media};
+    turnCard:Classic.turnCard,shade:Classic.shade,media:Music.render,recoverMusic:Music.recover,resetMusic:Music.reset};

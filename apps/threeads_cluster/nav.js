@@ -287,7 +287,7 @@ function containsLane(events) {
 
 /** The G05 catalogue describes ViewsUpdate.viewsContent as a map keyed by ViewID.
  * Ignore other screens. An empty cluster update explicitly clears its old turn. */
-function clusterView(v, metric) {
+function clusterSlots(v) {
     const update = isObj(v) && isObj(v.content) ? v.content : v;
     const views = update && update.viewsContent, id = 'IC.RB.Main';
     let view;
@@ -302,11 +302,16 @@ function clusterView(v, metric) {
         if (!isObj(views) || !Object.prototype.hasOwnProperty.call(views, id)) return undefined;
         view = views[id];
     }
-    if (!isObj(view) || !Array.isArray(view.eventsInView)) return null;
-    if (metric && containsLane(view.eventsInView)) metric('laneCluster');
+    return isObj(view) && Array.isArray(view.eventsInView) ? view.eventsInView : null;
+}
+
+function clusterView(v, metric) {
+    const events = clusterSlots(v);
+    if (!events) return events;
+    if (metric && containsLane(events)) metric('laneCluster');
     // This is a fixed list of display slots. A blank first slot is never
     // permission to promote the second manoeuvre to the current one.
-    const first = view.eventsInView[0];
+    const first = events[0];
     const m = decodeEvent(isObj(first) && isObj(first.maneuver) ? first.maneuver : first, true);
     return m && !m.unreliable && m.kind !== 'follow' ? m : null;
 }
@@ -866,10 +871,10 @@ function probe(ctx, note, tap, opts) {
             if (stopped) return;
             elErr = ''; callFails = 0;
             tapped('events', 'reply', reply, askedAt);
-            if (requested) camera.receive(reply, mono());
+            if (camera) camera.receive(reply, mono(), askedAt);
         }).catch((e) => {
             if (stopped) return;
-            if (requested) camera.receive(null, mono());
+            if (camera) camera.receive(null, mono(), askedAt);
             const m = String(e && e.message || e).slice(0, 200);
             if (elProxy) {
                 callFailedAt = mono();
@@ -963,6 +968,10 @@ function start(ctx, log, opts) {
             }
             if (opts && typeof opts.onField === 'function' && src !== 'cluster' && src !== 'sign') opts.onField(src, name, v);
             T.field(src, name, v, now);
+            if (src === 'cluster') {
+                if (name === 'viewsChanged' && health.cluster !== 0) camera.cluster(clusterSlots(v), now);
+                if (name === 'available' && v === false) camera.cluster(null, now);
+            }
         } catch (e) { note('error ' + e); }
     };
     const camera = RouteCamera.create(opts && opts.cameras, T.cameraRoute, STALE_MS);
@@ -983,6 +992,7 @@ function start(ctx, log, opts) {
         generation: () => T.generation(),
         camera: () => camera.current(mono()),
         cameraStats: camera.stats,
+        cameraStatus: () => camera.status(mono()),
         health: () => Object.assign({}, health),
         projectedAvailable: () => projected,
         queryFailed: () => !!T.error(),

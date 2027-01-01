@@ -59,7 +59,7 @@ function native(light) {
     const s = snapshot(light);
     const lines = s.rows.map((v, i) => LABELS[i] + ' · ' + LINKS[v.link] + ' · ' + v.notify +
         (i < 4 ? ' сообщ. · с цветом ' + v.colors : ' сообщ.'));
-    return { title: TITLE + ' · ' + s.state, note: lines.slice(0, 3).join('\n'), reason: lines.slice(3).join('\n') };
+    return { title: TITLE + ' · ' + s.state, note: (!s.started && light.road && light.road()) || lines.slice(0, 3).join('\n'), reason: lines.slice(3).join('\n') };
 }
 
 function qrSheet(ctx, light, page) {
@@ -136,7 +136,8 @@ function panel(ctx, light, back) {
                 !s.started ? 'Запустите проверку на 15 минут. Данные останутся в машине.' :
                 s.active ? 'Данные остаются в машине. На стоянке сфотографируйте QR-код после проверки.' :
                 'На стоянке сфотографируйте QR-код. Новый запуск очистит эти результаты.';
-            label(hint, 56, 126, 25, 1488, t.dim);
+            const road = !details && !s.started && light.road && light.road();
+            label(road || hint, 56, 126, 25, 1488, t.dim);
             const cols = details ?
                 [['red','Красный'], ['redYellow','Кр. + жёлт.'], ['yellow','Жёлтый'], ['green','Зелёный'],
                     ['unknown','Неизв.'], ['empty','Пусто'], ['special','Особые'], ['suppressed','Скрыто'],

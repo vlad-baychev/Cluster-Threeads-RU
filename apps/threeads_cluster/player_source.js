@@ -5,6 +5,7 @@ const T = require('./turn');
 const SOURCE = 'de.bmw.infotainment.entertainment.mediasource.MediaSource';
 const PLAYER = 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer';
 const READ_MS = 1500, REFRESH_MS = 6000, STALE_MS = 15000, MAX_RETRY_MS = 60000;
+const FRONT_PLAYER = {}; // selected by HMI, never an opaque MediaSource ID
 const code = (v, name, n) => v === name || v === n || v === String(n);
 
 // G05 MediaSource uses opaque source IDs. Only the matching source row can
@@ -149,9 +150,18 @@ class Monitor {
         }
         return s;
     }
+    // A selected HMI CarPlay entry is an independent source signal. Never
+    // use it against an explicit different or ambiguous MediaSource row.
+    resolve(id, rows) {
+        if (this.front === false) return null;
+        const matching = carPlayId(id, rows);
+        if (matching || this.front !== true) return matching;
+        if (id && Array.isArray(rows) && rows.some(r => r && r.sourceId === id)) return null;
+        return FRONT_PLAYER;
+    }
     refresh() {
         const now = this.now(), src = this.ensure('source', null, now);
-        const id = src && carPlayId(fresh(src.activeSourceId, now), fresh(src.sources, now));
+        const id = this.resolve(src && fresh(src.activeSourceId, now), src && fresh(src.sources, now));
         if (this.player && this.player.id !== id) this.drop('player');
         const p = id && this.ensure('player', id, now);
         const next = p && fresh(p.playerState, now) ? fresh(p.currentItemMetadata, now) : null;
@@ -160,7 +170,8 @@ class Monitor {
         this.value = next;
         this.changed();
     }
-    sync(enabled) {
+    sync(enabled, front) {
+        this.front = front;
         if (enabled) this.refresh();
         else this.stop();
         return this.value;

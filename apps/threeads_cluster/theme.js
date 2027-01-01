@@ -200,7 +200,10 @@ class Theme extends EventEmitter {
         cr.on('refused', (op, ref) => {
             this._roadEvent(ref, 'error');
             if (this.msport) this._panelEvent(ref, 'error');
-            if (op === 'host') this.placement = null;
+            if (op === 'host') {
+                this.placement = null;
+                if (this.msport) this.hosting = null;
+            }
             else if (ref === backing) this.backingShown = false;
             else return;
             this.tick();
@@ -219,6 +222,7 @@ class Theme extends EventEmitter {
                 this.setRouteCamera(null);
                 if (this.sport) this.sport.cameraFailed = false;
                 this._hideTrack();
+                this.scene.resetMusic(this);
                 this._resetPanel();
             }
             this.setEngineNumbers(false);
@@ -234,6 +238,8 @@ class Theme extends EventEmitter {
         cr.on('host', (target, ev) => this._onHost(target, ev));
         cr.on('hosting', (target, ev) => {
             if (target !== 'map') return;
+            // Ignore late acknowledgements after a refusal or a manual release.
+            if (this.msport && cr.layerHosts && !cr.layerHosts.has('map')) return;
             this.hosting = { state: ev.state, reason: ev.reason || '' };
             this.log.info(ev.state === 'live' ? 'map: our host is live' : 'map: our host is waiting: ' + (ev.reason || '?'));
             this.tick();
@@ -248,7 +254,7 @@ class Theme extends EventEmitter {
             }
             if (reason) { this.setCockpit(null); this.setEngineNumbers(false); this.setLateral(null); this.setStandstill(null); this.setCameraLimit(null); this.setTurn(null, null); }
             this.quarantine = reason || '';
-            if (this.msport && reason) this._hideTrack();
+            if (this.msport) this.scene.media(this);
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
             this.tick();
             if (reason) this.log.warn('cluster-render is keeping us aside (loss guard): ' + reason);
@@ -530,7 +536,7 @@ class Theme extends EventEmitter {
         const s = this.panelState;
         if (s[key] === 'refused') return false;
         if (!on) s[key] = 'none';
-        else if (key === 'track' && this.cr.ready && !this.cr.texts) s[key] = 'noText';
+        else if (key === 'track' && !this.trackBitmap && this.cr.ready && !this.cr.texts) s[key] = 'noText';
         else if (s[key] !== 'shown') s[key] = 'requested';
         return s[key] !== 'noText';
     }
@@ -549,7 +555,7 @@ class Theme extends EventEmitter {
             return;
         }
         const s = this.panelState, r = this.refs;
-        const fontError = state === 'error' && (ref === this.trackAtlas || (this.fontRefs && ref === this.fontRefs.small));
+        const fontError = !this.trackBitmap && state === 'error' && (ref === this.trackAtlas || (this.fontRefs && ref === this.fontRefs.small));
         let key;
         if (ref === r.lateral) key = 'wheel';
         else if (ref === r.cockpit.cruise) key = 'cruise';
@@ -602,10 +608,11 @@ class Theme extends EventEmitter {
     }
 
     /** M Sport only. Closing the map also clears the event on reconnect. */
-    setRouteCamera(event) {
+    setRouteCamera(event, light) {
         if (!this.msport) return;
-        this.scene.routeCamera(this, this.open && !this.quarantine && !this.carSt &&
-            this.phone !== false && this.ready !== false && !this.bcCentered && !this.warnIn ? event : null);
+        const show = this.open && !this.quarantine && !this.carSt &&
+            this.phone !== false && this.ready !== false && !this.bcCentered && !this.warnIn;
+        this.scene.routeCamera(this, show ? event : null, show ? light : null);
     }
 
     /** Keep optional indicators outside the speed, gear, warnings and map guidance. */
@@ -622,7 +629,9 @@ class Theme extends EventEmitter {
         this._cockpitLayer('next', v && v.next);
         this._cockpitLayer('ban', v && v.noPassing && !this.sign);
         const dir = v && !v.hands && (v.left || v.right || v.arrowLeft || v.arrowRight);
+        const hadSide = !!this.coKeys.side;
         this._cockpitLayer('side', dir && { left: v.left, right: v.right, arrowLeft: v.arrowLeft, arrowRight: v.arrowRight });
+        if (this.msport && this.warnIn && hadSide !== !!this.coKeys.side) this.scene.media(this);
         this._cockpitLayer('bc', v && this.bcState && this.bcState.mode === 4 && {
             lateral: v.lateral, left: v.left, right: v.right, belts: v.belts,
             parking: v.parking, target: v.target, state: v.state, nearLeft: v.nearLeft, nearRight: v.nearRight
@@ -1031,13 +1040,12 @@ class Theme extends EventEmitter {
     setMedia(m) {
         if (this.fixed) { this.classicTrack = m; this.scene.media(this); return; }
         if (!this.v.media) return;
-        const show = !!(m && m.show && m.title);
+        const { show, radio, song, artist } = M.displayText(m);
         if (!show && !this.refs.media) return;
         const r = this._buildMedia();
         if (!r) return;
         const s = this.media;
         s.show = show;
-        const radio = !!(m && m.radio), song = (m && m.song) || (m && m.title) || '', artist = radio ? '' : ((m && m.artist) || '');
         if (show && (m.title !== s.title || song !== s.song || artist !== s.artist || radio !== s.radio)) {
             s.title = m.title; s.song = song;
             const tk = this.v.media.title, small = this.fonts.small, wf = (x) => small.width(x, tk.em);

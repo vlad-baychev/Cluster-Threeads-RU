@@ -29,6 +29,7 @@ const LightMonitor = require('./light_monitor').LightMonitor;
 const T = require('./turn');
 const L = require('./layout');
 const MapControls = require('./map_controls');
+const { MapRecovery } = require('./map_recovery');
 const M = require('./media');
 const J = require('./jpeg');
 const RF = require('./radio_find');
@@ -110,6 +111,20 @@ function engine(ctx) {
         const firstRaw = {};
         const logFirst = (k, v) => { if (!firstRaw[k]) { firstRaw[k] = true; log.info(k + ': first raw ' + String((() => { try { return JSON.stringify(v); } catch (e) { return String(v); } })()).slice(0, 160)); } };
         const cockpit = new Cockpit.Cockpit(ctx.signals, nav.mono);
+        const LimCheck = require('./lim_check');
+        const ahead = new (require('./road_alerts').RoadAlerts)(nav.mono);
+        const roadMap = new (require('./road_map').RoadMap)(ctx.signals, nav.mono);
+        const cameraDB = require('./speedcam');
+        const speedCam = new cameraDB.SpeedCam(ctx.signals, nav.mono);
+        const limTrace = new (require('./lim_trace'))(nav.mono);
+        let mapRecovery = null, syncMapButton = null;
+        const stoppedSport = () => {
+            const age = nav.mono() - st.speedAt;
+            return !!(theme && theme.msport && st.ready && !st.quarantine && !car.demoActive &&
+                settings.get('demo') !== 'on' && car.speedSample && car.speedSample === st.speedSample &&
+                car.speedSample.value === 0 && age >= 0 && age < 2000);
+        };
+        const limCheck = new LimCheck.Check(nav.mono, settings, () => stoppedSport() && metric());
         // A manually started local session can run without the cluster renderer.
         // Only the existing SLI proxy reads the display data.
         let lightPoll = null;
@@ -205,7 +220,7 @@ function engine(ctx) {
         }
         function camerasOn() {
             return !!(theme && theme.msport && st.on && st.ready && st.drive !== false && !st.quarantine &&
-                !car.demoActive && settings.get('demo') !== 'on' && settings.get('msportCameras') === 'on' &&
+                !car.demoActive && settings.get('demo') !== 'on' && ['on', 'map', 'speedcam'].includes(settings.get('msportCameras')) &&
                 carplayOn !== false && !st.aa);
         }
         const reports = new NavReport.Session({ dataDir: ctx.dataDir, mono: nav.mono,
@@ -371,18 +386,23 @@ function engine(ctx) {
         // 0.8.18: now playing (the iDrive texts), progress, volume; the cover from a file (coverTick)
         const media = { source: 'none', hmi: M.metaOf(null, null), preset: null, seen: {}, seenN: 0, metadata: M.createMetadata(), title: null, trackAt: Date.now(), first: true, key: '', img: null, fails: 0 };
         const directPlayer = new (require('./player_source').Monitor)(ctx.signals, nav.mono, mediaView);
+        const Audio = require('./media_refresh');
+        const hmiRead = new Audio.Refresh(nav.mono, mediaMeta);
+        const frontProxy = () => media.watch && media.watch.available && !media.watch.error ? media.watch.proxy : null;
+        const frontTrack = new (require('./front_track').Monitor)(ctx.signals, nav.mono, mediaView, frontProxy);
         function mediaMeta(source, value) {
+            frontTrack.identity(value);
             media.hmi = media.metadata.update(source, value);
             mediaView();
         }
         // Keep the original menu and player as the primary text. Never
         // substitute a background phone's title for a selected radio station.
         function mediaView() {
-            const backup = directPlayer.value, front = media.hmi;
-            const use = backup && !front.radio && (!front.show || /^(?:Apple +)?CarPlay$/i.test(front.title) ||
-                (backup.artist && front.title === backup.artist));
-            const m = use ? backup : front;
-            media.source = use ? 'carplay' : media.metadata.source;
+            const phone = carplayOn !== false && frontTrack.carplay !== false;
+            const queue = frontTrack.carplay === true && !phone ? null : frontTrack.value;
+            const selected = Audio.choose(media.hmi, media.metadata.source, phone && directPlayer.value, queue);
+            const m = selected.value;
+            media.source = selected.source;
             if (m === st.media) return;
             if (m.title !== media.title) {
                 const was = media.title;
@@ -411,11 +431,49 @@ function engine(ctx) {
             st.media = m;
             if (theme) theme.setMedia(m);
         }
-        Promise.resolve().then(() => ctx.signals.watch(MEDIA, 'HMI_CID', {
-            mainMenuMetadata: (v) => mediaMeta('menu', v),
-            playerMetadata: (v) => mediaMeta('player', v),
-            trackProgress: (v) => { st.progress = M.progressOf(v); if (theme) theme.setProgress(st.progress); },
-        }, log)).catch((e) => log.warn('media: ' + e));
+        function watchMedia() {
+            if (media.pending) return;
+            media.pending = true;
+            const session = media.session = {};
+            const receive = (key, v) => {
+                if (session !== media.session) return;
+                hmiRead.notified(v);
+                mediaMeta(key, v);
+            };
+            Promise.resolve().then(() => ctx.signals.watch(MEDIA, 'HMI_CID', {
+                mainMenuMetadata: v => receive('menu', v),
+                playerMetadata: v => receive('player', v),
+                trackProgress: v => {
+                    if (session !== media.session) return;
+                    frontTrack.progress(v);
+                    st.progress = M.progressOf(v);
+                    if (theme) theme.setProgress(st.progress);
+                },
+            }, log)).then(w => {
+                media.pending = false;
+                media.watch = w;
+                media.retry = nav.mono() + 30000;
+            }, () => {
+                media.pending = false;
+                media.retry = nav.mono() + 30000;
+            });
+        }
+        watchMedia();
+        function refreshMusic(enabled) {
+            if (enabled && (!media.watch || media.watch.error) && !media.pending && nav.mono() >= media.retry) {
+                if (media.watch && media.watch.shutdown) media.watch.shutdown();
+                media.watch = null;
+                watchMedia();
+            }
+            const p = frontProxy();
+            if (enabled && media.link && !p) mediaMeta('menu', null);
+            media.link = enabled && p;
+            const missing = Audio.needed(media.hmi);
+            hmiRead.sync(p, enabled && missing);
+            frontTrack.sync(enabled, missing && !directPlayer.value);
+            directPlayer.sync(enabled && carplayOn !== false && !Audio.station(media.hmi), frontTrack.carplay);
+            mediaView();
+        }
         Promise.resolve().then(() => ctx.signals.watch(AUDIO_CMD, '1', {
             volumeChanged: (v) => { const n = M.volumeOf(v); if (n !== null && theme) theme.setVolume(n); },
         }, log)).catch((e) => log.warn('volume: ' + e));
@@ -674,6 +732,7 @@ function engine(ctx) {
                 cr = null; theme = null;
                 return;
             }
+            mapRecovery = theme.msport ? new MapRecovery(theme, nav.mono, fs) : null;
             st.on = true; st.err = ''; st.map = ''; st.quarantine = '';
             st.conflict = st.hasDistance = st.hasEta = st.hasLanes = st.hasDestination = false;
             st.turnSource = 'none';
@@ -696,7 +755,7 @@ function engine(ctx) {
             // The detailed host reason is already logged. Placement alone does not confirm video.
             theme.on('hosting', (h) => { st.map = theme.open ? 'in panel' : h.state; render(); });
             // 0.22.4: in the log too (issue #1: whether the window opened could not be told from a QR log)
-            theme.on('window', (open) => { st.map = open ? 'in panel' : 'gone'; log.info('map window: ' + (open ? 'open' : 'closed')); render(); });
+            theme.on('window', (open) => { if (!open) speedCam.stop(); st.map = open ? 'in panel' : 'gone'; log.info('map window: ' + (open ? 'open' : 'closed')); render(); });
             theme.on('quarantine', (r) => { states.reset(); stopIndicators(); limits.hide(); st.quarantine = r; render(); });
             cr.connect();
             let n = 0;
@@ -709,10 +768,8 @@ function engine(ctx) {
                 refreshLimit(drive);
                 // Media may remain available with the engine off. A stopped
                 // theme, disconnect, phone loss or demo must drop the backup.
-                const readPlayer = st.ready && theme.msport && !st.quarantine && !car.demoActive &&
-                    settings.get('demo') !== 'on' && carplayOn !== false && !media.hmi.radio;
-                directPlayer.sync(readPlayer);
-                mediaView();
+                refreshMusic(st.ready && theme.msport && !st.quarantine && !car.demoActive && settings.get('demo') !== 'on');
+                if (theme.msport && st.ready) theme.scene.recoverMusic(theme);
                 const inactive = drive === false || !st.ready || !st.texts || st.quarantine;
                 if (inactive) states.reset();
                 theme.setStandstill(states.current());
@@ -738,7 +795,22 @@ function engine(ctx) {
                 }
                 theme.setReady(phoneKeeps ? true : drive === false && !leaving ? true : drive);
                 theme.tick();
-                if (theme.msport) theme.setRouteCamera(directions.camera());
+                if (theme.msport) {
+                    mapRecovery.tick(!car.demoActive && settings.get('demo') !== 'on');
+                    const enabled = camerasOn() && metric();
+                    const fallback = roadMap.sync(enabled && !!theme.open && settings.get('msportCameras') === 'map');
+                    const live = display.displaySnapshot();
+                    const light = ahead.current(enabled && live && live.connected);
+                    const camera = directions.camera();
+                    // The local database needs neither a CarPlay camera event nor an active route.
+                    const gps = settings.get('msportCameras') === 'speedcam' && theme.open && metric() &&
+                        !inactive && !car.demoActive && settings.get('demo') !== 'on';
+                    const age = nav.mono() - st.speedAt;
+                    const speed = car.speedSample && car.speedSample === st.speedSample && age >= 0 && age < 2000 ?
+                        car.speedSample.value : null;
+                    const local = speedCam.sync(!!gps, speed);
+                    theme.setRouteCamera(cameraDB.choose(camera, local) || fallback.camera, light || fallback.light);
+                }
                 if (n % 4 === 0 && bcOn()) flowTick(Date.now());
                 if (n % 8 === 0) coverTick();
                 if (++n % 2) return;     // the card: twice per second
@@ -769,6 +841,7 @@ function engine(ctx) {
             stopIndicators();
             limits.hide();
             clearInterval(timer); timer = null;
+            if (mapRecovery) { mapRecovery.clearSource(); mapRecovery = null; }
             if (standstill) { standstill.stop(); standstill = null; }
             if (gear) { resetGear(); gear.stop(); gear = null; }
             try { theme.stop(); } catch (e) { log.warn('stop: ' + e); }
@@ -799,7 +872,14 @@ function engine(ctx) {
         let lastKey = themeKey();
         settings.onChange((key) => {
             if (key === 'demo') resetGear();
-            if ((key === 'demo' || key === 'msportCameras') && theme && theme.msport) {
+            if (key === 'demo' || key === 'units' || key === 'clusterStyle' || key === 'msportBar') {
+                limCheck.clear();
+                limTrace.clear();
+            }
+            if ((key === 'demo' || key === 'msportCameras' || key === 'units') && theme && theme.msport) {
+                ahead.clear();
+                roadMap.stop();
+                speedCam.stop();
                 directions.camera(); // invalidate any pending sample while disabled
                 theme.setRouteCamera(null);
             }
@@ -831,19 +911,28 @@ function engine(ctx) {
                 const valid = car.speedSample && car.speedSample === st.speedSample;
                 reports.panel.compare(kind, event, valid ? car.speedSample.value : null, nav.mono() - st.speedAt);
             }
+            if (camerasOn() && metric()) ahead.display(kind, event);
+            else ahead.clear();
             cockpit.read(event);
-            if (theme && theme.msport) return Lateral.displaySample(event);
+            if (theme && theme.msport) {
+                if (cockpit.enabled && !car.demoActive && settings.get('demo') !== 'on') limTrace.display(cockpit.value);
+                return Lateral.displaySample(event);
+            }
             return Lateral.display(event) || (event && event.trafficJamAssist !== undefined ? {} : null);
-        });
+        }, () => !!(theme && theme.msport));
         const lateral = new Lateral.Monitor(ctx.signals, nav.mono);
-        const sportSources = new (require('./sport_sources'))(ctx.signals, nav.mono, refresh);
-        const limDass = new (require('./lim_dass').Monitor)(ctx.signals, nav.mono);
+        const sportSources = new (require('./sport_sources'))(ctx.signals, nav.mono, refresh, limTrace);
+        const limDass = new (require('./lim_dass').Monitor)(ctx.signals, nav.mono, limTrace, refresh);
         let missingWheelSince = null;
         function stopIndicators() {
+            ahead.clear();
+            roadMap.stop();
+            speedCam.stop();
             missingWheelSince = null;
             sportSources.stop();
-            directPlayer.stop();
-            mediaView();
+            limCheck.clear();
+            limTrace.clear();
+            refreshMusic(false);
             limDass.stop();
             bmw.stop();
             if (!lights.active()) display.stop();
@@ -874,10 +963,11 @@ function engine(ctx) {
             const dass = bmw.sync(mode === 'dass' ? 'dass' : 'off');
             const recording = lights.active();
             const comparing = active && reports.running && !car.demoActive && settings.get('demo') !== 'on';
-            const sli = display.sync(expanded || mode === 'sli' || assist === 'display' || recording || comparing ? 'sli' : 'off');
+            const sli = display.sync(expanded || (camerasOn() && metric()) || mode === 'sli' || assist === 'display' || recording || comparing ? 'sli' : 'off');
             if (recording) lights.displayLink(display.link());
             const current = mode === 'sli' ? sli : mode === 'dass' ? dass : null;
             const shared = display.displaySnapshot();
+            if (!shared || !shared.connected || !camerasOn()) ahead.clear();
             // Avoid repeatedly opening proxies for short gaps. Explicit BMW
             // steering data always takes back the whole indicator at once.
             if (!autoWheel || (shared && shared.value)) missingWheelSince = null;
@@ -887,13 +977,14 @@ function engine(ctx) {
                 if (now - missingWheelSince >= Lateral.TTL) assist = 'split';
             }
             const wheel = lateral.sync(assist, shared);
-            const fallback = limDass.sync(bar !== 'legacy' && (top || (liveSport && info === 'panel')));
+            const diagnose = liveSport && info === 'report';
+            const fallback = limDass.sync(diagnose || (bar !== 'legacy' && (top || (liveSport && info === 'panel'))));
             const request = limDass.request();
             if (liveSport && request) cockpit.observeDass(request);
             const displayAge = nav.mono() - cockpit.at;
             const recent = shared && shared.connected && cockpit.value && displayAge >= 0 && displayAge < STALE_MS;
             const picked = sportSources.pick(top ? bar : null, shared, lateral, wheel, fallback, {
-                hasLdm: !!(recent && cockpit.hasLdm),
+                diagnose, hasLdm: !!(recent && cockpit.hasLdm),
                 dassSample: !!(limDass.session && limDass.session.sample && limDass.status() !== 'stale')
             }, autoWheel, comparing && liveSport);
             const symbol = picked.symbol;
@@ -906,15 +997,14 @@ function engine(ctx) {
                 view.speed = view.speedTone = view.bars = view.target = null;
                 view.arrowLeft = view.arrowRight = null;
             }
-            // Only a badge supplied by this same DASS event can use its code.
-            // Legacy, a primary OFF and a primary LIM never borrow its number.
-            if (liveSport && view && fallback && picked.lim === fallback &&
-                (bar === 'dass' || !cockpit.value || !cockpit.hasLdm)) {
-                const n = limDass.selected(view, settings.get('dassLimScale'), metric());
-                if (n !== null) {
-                    view.speed = n;
-                    view.speedTone = view.state === 'active' ? 'green' : 'grey';
-                }
+            if (liveSport && metric() && bar !== 'legacy') {
+                const primary = recent && cockpit.value;
+                const allow = bar === 'dass' || !primary || !cockpit.hasLdm ||
+                    (primary.mode === 'LIM' && fallback && primary.state === fallback.state &&
+                        (primary.speedRaw === null || primary.speedMetric));
+                limCheck.observe(bar !== 'dass' && primary, allow && request, fallback);
+                if (allow) LimCheck.fallbackSpeed(view, fallback, picked.direct, bar, limDass,
+                    settings.get('dassLimScale'), true);
             }
             if (theme) {
                 theme.setLateral(symbol);
@@ -1040,9 +1130,9 @@ function engine(ctx) {
             return tr('waiting ') + n + '   ' + readable(tool);
         }
 
-        function line(cv, t, y, label, value, color) {
+        function line(cv, t, y, label, value, color, size) {
             cv.text(label, 60, y, 34, t.dim || '#8a96a8', { literal: true });
-            cv.text(value, 520, y, 34, color || t.text || '#ffffff', { literal: true });
+            cv.text(value, 520, y, size || 34, color || t.text || '#ffffff', { literal: true });
         }
 
         async function render() {
@@ -1054,7 +1144,9 @@ function engine(ctx) {
             const selected = style();
             const heading = selected === 'msport' ? 'M Sport' : tr(selected === 'classic' ? 'Classic' : 'Cluster theme');
             cv.text(heading, 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
-            const cam = cameraStatus(), assist = sportSources.status(lang() === 'ru') || lateral.status(lang() === 'ru');
+            const gpsMode = selected === 'msport' && settings.get('msportCameras') === 'speedcam' && lang() === 'ru';
+            const gpsStatus = !metric() ? 'нужны км/ч' : speedCam.state || 'ожидание карты';
+            const cam = gpsMode ? 'SpeedCAM · ' + gpsStatus : cameraStatus(), assist = sportSources.status(lang() === 'ru') || lateral.status(lang() === 'ru');
             const detail = (msg, y) => cv.text(msg, W * 0.59, y, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
             if (cam) detail(cam, assist ? 45 : 67);
             if (assist) detail(assist, cam ? 80 : 67);
@@ -1063,7 +1155,13 @@ function engine(ctx) {
             line(cv, t, 140, 'cluster-render', !sock ? tr('missing (install Maps on cluster)') : !st.on ? tr('found') : st.ready ?
                 tr('connected') + (st.texts ? '' : tr(', NO text (card hidden)')) + (st.cuts ? '' : tr(', NO cutout')) : tr('connecting...'),
             !sock ? bad : st.on && st.ready && st.texts && st.cuts ? ok : warn);
-            line(cv, t, 195, tr('Map'), st.on ? tr(st.map) || tr('waiting for Maps on cluster') : '-', st.map === 'in panel' ? ok : warn);
+            if (syncMapButton) syncMapButton();
+            if (mapRecovery && lang() === 'ru' && !car.demoActive && settings.get('demo') !== 'on') {
+                const state = mapRecovery.status(!ui.isVisible || ui.isVisible('MAIN'));
+                // Leave the right-hand 600 px to Check Control.
+                const size = cv.textWidth && cv.textWidth(state, 34, { literal: true }) <= 400 ? 34 : 24;
+                line(cv, t, 195, tr('Map'), state, theme.open && mapRecovery.source === 'showing' ? ok : warn, size);
+            } else line(cv, t, 195, tr('Map'), st.on ? tr(st.map) || tr('waiting for Maps on cluster') : '-', st.map === 'in panel' ? ok : warn);
             line(cv, t, 250, tr('Loop guard'), st.quarantine ? tr('STOPPED BY SERVICE: ') + st.quarantine.slice(0, 60) : tr('ok'), st.quarantine ? bad : ok);
             // 0.15.0: the install id's first 8 characters, to ask for this install's data to be deleted (README, Data)
             const tid = tel.on ? tel.id() : tel.savedId();
@@ -1071,7 +1169,10 @@ function engine(ctx) {
                 W - 60, 250, 26, t.dim || '#8a96a8', { literal: true, align: 'right' });
             line(cv, t, 305, tr('Speed / rpm'), (st.speed == null ? '--' : Math.round(st.speed) + ' ' + tr('km/h')) + '   ' + (st.rpm == null ? '--' : Math.round(st.rpm) + ' ' + tr('rpm')));
             line(cv, t, 360, tr('Guidance'), readable(tr(st.card)).slice(0, 60));
-            cv.text(tr('cover: ') + (st.cover ? readable(st.cover).slice(0, 60) : st.media && st.media.show ? tr('looking') : tr('nothing playing')), W - 60, 140, 26, t.dim || '#8a96a8', { literal: true, align: 'right' });
+            const musicStatus = theme && theme.msport && lang() === 'ru' ?
+                Audio.status(theme, media.source, st.media, frontTrack, directPlayer) :
+                tr('cover: ') + (st.cover ? readable(st.cover).slice(0, 60) : st.media && st.media.show ? tr('looking') : tr('nothing playing'));
+            cv.text(musicStatus, W - 60, 140, 26, t.dim || '#8a96a8', { literal: true, align: 'right' });
             const ccWhy = st.cc.gone ? tr('not on this unit: ') + st.cc.gone : st.cc.err ? st.cc.err : tr('list -  names ') + (st.cc.names ? 'ok' : '-') + tr('  new ') + (st.cc.fresh ? 'ok' : '-');
             const cc = tr('Check Control: ') + (st.ccSeen == null ? tr('no answer (') + readable(ccWhy).slice(0, 56) + ')' :
                 ccw.active.size + tr(' active')) + (st.warnTxt ? ' - ' + readable(st.warnTxt).slice(0, 44) : '');
@@ -1102,13 +1203,30 @@ function engine(ctx) {
             if (screen) return;
             screen = c; ui = c.ui;
             ui.onClick('BTN_TOGGLE', () => { if (consent() === 'ask') answer('on'); else if (theme) stopTheme(); else startTheme(); });
-            MapControls.attach(c, settings);
-            NavReportUI.attach(c, reports, () => cockpit.report(), {
+            syncMapButton = MapControls.attach(c, settings, {
+                allowed: () => !!(mapRecovery && stoppedSport() && mapRecovery.canRetry()),
+                run: () => { mapRecovery.retry(); render(); }
+            });
+            NavReportUI.attach(c, reports, () => {
+                const data = cockpit.report();
+                if (theme && theme.msport && !car.demoActive && settings.get('demo') !== 'on') {
+                    data.music = Audio.status(theme, media.source, st.media, frontTrack, directPlayer);
+                    data.channels = limTrace.lines(display, limDass, sportSources.legacy);
+                    if (data.enabled && metric() && settings.get('msportBar') !== 'legacy') data.check = limCheck.choice();
+                }
+                return data;
+            }, {
                 read: () => lights.read(),
+                road: () => !theme || !theme.msport ? '' : !camerasOn() ? 'Камеры и светофоры · неактивно' :
+                    [directions.cameraStatus(), ahead.status(), roadMap.status()].join('     '),
                 start: () => { if (!hudPanic) lights.start(); },
                 stop: () => lights.stop(),
             });
-            ui.onVisible((name, on) => { if (name === 'MAIN' && on) render(); });
+            ui.onVisible((name, on) => {
+                if (name !== 'MAIN') return;
+                if (on) render();
+                else if (mapRecovery) mapRecovery.clearSource();
+            });
             c.loop('MAIN', 1, render);
             labels();
             render().catch((e) => log.warn('first frame: ' + e));

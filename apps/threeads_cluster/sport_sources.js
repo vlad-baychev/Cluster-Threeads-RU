@@ -26,9 +26,13 @@ function legacySample(event) {
 }
 
 class SportSources {
-    constructor(signals, now, changed) {
+    constructor(signals, now, changed, trace) {
         this.now = now;
-        this.legacy = new BmwLimit(signals, now, changed, legacySample);
+        this.legacy = new BmwLimit(signals, now, changed, event => {
+            const row = legacySample(event);
+            if (trace) trace.legacy(event, row);
+            return row;
+        }, () => true);
         this.combined = new Lateral.Monitor(signals, now);
         this.lsa = new Lateral.Monitor(signals, now);
         this.stop();
@@ -63,6 +67,8 @@ class SportSources {
     pick(mode, shared, lateral, symbol, lim, info, automatic, recording) {
         if (!mode) {
             if (this.detail && (this.detail.mode || !recording)) this.stop();
+            // The diagnostic mode must never route this sample to the display.
+            this.legacy.sync(info && info.diagnose ? 'legacy' : 'off');
             if (recording) {
                 this.lsa.sync('lsa');
                 const session = lateral.session;

@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Три темы для ID7. Threeads, «Классика» и M Sport с тахометром до 5000 об/мин. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.36",
+  "version": "0.22.37",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -127,6 +127,20 @@
       "currentItemMetadata": "rs",
       "playerState": "rs"
     },
+    "de.bmw.infotainment.navigation.positioning.Positioning": {
+      "_optional": "M Sport SpeedCAM local positioning, read only and opt-in",
+      "_instances": "Main_Instance",
+      "currentLocation": "s",
+      "demoModeActive": "rs"
+    },
+    "de.bmw.infotainment.navigation.foresight.MapApiLinksSD": {
+      "_optional": "M Sport road alerts on the current road (test), notifications only",
+      "_instances": "1",
+      "_broadcasts": [
+        "linksFrame",
+        "sdMapMatchedPositionAndMPP"
+      ]
+    },
     "de.bmw.infotainment.displaydata.DisplayDataServer2": {
       "_optional": "BMW Speed Limit Info, current display data, read only",
       "functionalLibraryData": "rs"
@@ -203,6 +217,9 @@
     "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": {
       "_optional": "now playing (the iDrive texts, progress), read-only",
       "_instances": "*",
+      "menu": "r",
+      "tracks": "r",
+      "trackSelection": "r",
       "mainMenuMetadata": "rs",
       "playerMetadata": "rs",
       "trackProgress": "rs"
@@ -334,7 +351,7 @@
     },
     {
       "key": "msportCameras",
-      "label": "CarPlay route cameras",
+      "label": "Road alerts",
       "when": {
         "clusterStyle": "msport"
       },
@@ -343,11 +360,19 @@
       "options": [
         [
           "on",
-          "Distance up to 2 km (test)"
+          "CarPlay + BMW display"
         ],
         [
           "off",
           "Off"
+        ],
+        [
+          "map",
+          "CarPlay + BMW map (test)"
+        ],
+        [
+          "speedcam",
+          "SpeedCAM + CarPlay (GPS)"
         ]
       ]
     },

@@ -1,4 +1,13 @@
 Russian localization of Cluster Threeads, based on adivro-hub/Cluster-threeads (MIT).
+M Sport camera index generated from SpeedCAM speedcam-db (skalitov-bit), 2026-12-31.
+https://github.com/skalitov-bit/speedcam-db/releases/tag/db-1798715412-1a5902086af3
+Format reference https://github.com/skalitov-bit/bmwcaminfo (MIT).
+Data rights remain with their respective suppliers, including MapCam.info and eStrelka.
+OpenStreetMap contributors (ODbL 1.0), https://www.openstreetmap.org/copyright
+MapAtlas/MapMetrics (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+Data changes include filtering, control classification, deduplication and spatial indexing.
+The Third Party Data is not covered by the application source license.
+
 Noto Sans and Noto Sans Thai glyph atlases: SIL Open Font License 1.1.
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)

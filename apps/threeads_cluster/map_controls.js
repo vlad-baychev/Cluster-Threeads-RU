@@ -62,7 +62,7 @@ function positionSheet(menu, commands, position, sizeText, label, run) {
     };
 }
 
-function attach(ctx, settings) {
+function attach(ctx, settings, retry) {
     const ui = ctx.ui;
     const menu = (ctx.spec.screens || []).find((s) => s.name === 'MAP_POS');
     if (!menu) return;
@@ -88,16 +88,29 @@ function attach(ctx, settings) {
         ui.text('MAP_POS_TITLE', menu.title + '    X ' + p.x + '    Y ' + p.y + '    ' + label(commands.step));
         ui.text(commands.step.id, label(commands.step));
     }
+    let lastEnabled;
+    function syncButton() {
+        const selected = style(settings);
+        const enabled = selected === 'threeads' || !!(selected === 'msport' && retry && retry.allowed());
+        if (ui.enabled && enabled !== lastEnabled) ui.enabled('BTN_MAP_POS', enabled);
+        lastEnabled = enabled;
+    }
     function syncStyle() {
         const selected = style(settings);
-        if (ui.enabled) ui.enabled('BTN_MAP_POS', selected === 'threeads');
+        syncButton();
         ui.text('BTN_MAP_POS', selected === 'classic' ? RU['Map centred'] :
-            selected === 'msport' ? RU['Map fixed'] : menu.title);
+            selected === 'msport' ? (retry ? 'Вернуть карту' : RU['Map fixed']) : menu.title);
     }
     Object.keys(commands).forEach((key) => {
         ui.onClick(commands[key].id, () => { run(key); refresh(); });
     });
     ui.onClick('BTN_MAP_POS', () => {
+        if (style(settings) === 'msport' && retry) {
+            // Validate again on click even if the last UI update enabled it.
+            if (retry.allowed()) retry.run();
+            syncButton();
+            return;
+        }
         if (style(settings) !== 'threeads') return;
         if (ctx.sheet && ctx.sheet(positionSheet(menu, commands, position, sizeText, label, run))) return;
         refresh();
@@ -109,6 +122,7 @@ function attach(ctx, settings) {
     });
     if (settings.onChange) settings.onChange((key) => { if (key === 'clusterStyle') syncStyle(); });
     syncStyle();
+    return syncButton;
 }
 
 module.exports = { attach, isPositionKey, style };

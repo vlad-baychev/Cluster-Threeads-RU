@@ -67,12 +67,14 @@ function sameTrack(a, b) {
         id(a.menuEntry) === id(b.menuEntry) && id(a.trackId) === id(b.trackId));
 }
 
+const placeholder = title => /^(?:Apple\s+)?CarPlay$/i.test(title || '');
+
 function select(menu, player) {
     const m = menuMeta(menu, player);
     // Keep station preset keys. A tagged title can also correct an
     // artist-only menu line when the two packets belong to one track.
     const p = !m.radio && !noDevice(menu) && playerMeta(player);
-    if (p && (!m.show || m.title === p.artist)) return { value: p, source: 'player' };
+    if (p && (!m.show || m.title === p.artist || (placeholder(m.title) && sameTrack(menu, player)))) return { value: p, source: 'player' };
     return { value: m, source: m.show ? 'menu' : 'none' };
 }
 
@@ -109,7 +111,7 @@ function createMetadata() {
             // the older packet even if the newer title is later cleared.
             if (state.menu && state.player) {
                 const p = playerMeta(state.player), m = menuMeta(state.menu, null);
-                if (p && m.show && (m.radio || (m.title !== p.artist && m.title !== p.song && m.song !== p.song))) {
+                if (p && m.show && (m.radio || (!placeholder(m.title) && m.title !== p.artist && m.title !== p.song && m.song !== p.song))) {
                     state[other] = null;
                 }
             }
@@ -125,6 +127,14 @@ function createMetadata() {
 /** Decode a snapshot when both fields are supplied at once. */
 function metaOf(menu, player) {
     return select(menu, player).value;
+}
+
+// Shared by the original Threeads card and the M Sport strip. In particular,
+// a radio station doesn't have a second artist line and needs no cover.
+function displayText(m) {
+    const radio = !!(m && m.radio);
+    return { show: !!(m && m.show && m.title), radio,
+        song: (m && m.song) || (m && m.title) || '', artist: radio ? '' : ((m && m.artist) || '') };
 }
 
 /** trackProgress -> { elapsed, total } in seconds (null if there's no progress). */
@@ -322,4 +332,4 @@ function gradientImg(G) {
     return { width: G.w, height: G.h, data: data };
 }
 
-module.exports = { newFiles, gradientImg, COVERS, metaOf, createMetadata, progressOf, fmtTime, wrap2, volumeOf, newestCover, coverPixels, roundCorners, blurBg };
+module.exports = { displayText, noDevice, newFiles, gradientImg, COVERS, metaOf, createMetadata, progressOf, fmtTime, wrap2, volumeOf, newestCover, coverPixels, roundCorners, blurBg };
