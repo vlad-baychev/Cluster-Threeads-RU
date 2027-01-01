@@ -47,8 +47,13 @@ function gradient(id,dir,stops) {
 }
 function line(d,c,w,a) { return `<path d="${d}" stroke="${c}" stroke-width="${w}" stroke-opacity="${a||1}" fill="none"/>`; }
 function paint(d,c,a) { return `<path d="${d}" fill="${c}" opacity="${a||1}"/>`; }
-function stripes(x,y,w,h) {
-    return ['#47c7ff','#2254d5','#ff2436'].map((c,i)=>paint(`M${x+i*(w+3)} ${y}h${w}l${-h*.52} ${h}h-${w}Z`,c)).join('');
+// The centre of the blue header clears both the top sensor and speed display.
+// Draw the three bars and M as a single 164 x 48 mark in the existing shell.
+function sportMark() {
+    const bars = ['#52d4ff','#102b92','#ff193d'].map((c,i) =>
+        paint(`M${24+22*i} 0h20L${20+22*i} 48h-20Z`,c)).join('');
+    const letter = paint('M90 0H120V24L132 0H164V48H142V16L126 48H100V16L84 48H66Z','#ffffff');
+    return '<g transform="translate(878 166)">'+bars+letter+'</g>';
 }
 const defs=gradient('blue','y',[[0,'0584ff'],[7,'0054ef'],[27,'002eaa'],[52,'00123c'],[76,'00277f'],[96,'004ce0'],[100,'0539ad']])+
  gradient('glass','y',[[0,'0e71ff'],[18,'013ddf'],[37,'00134f'],[58,'000b26'],[75,'00174f'],[100,'0057e5']])+
@@ -58,14 +63,17 @@ const defs=gradient('blue','y',[[0,'0584ff'],[7,'0054ef'],[27,'002eaa'],[52,'001
  gradient('rail','x',[[0,'2a0007'],[32,'820017'],[68,'52000d'],[100,'180006']])+
  gradient('floor','x',[[0,'061324',0],[52,'34629e',.38],[100,'07132e',0]]);
 raster('glass',408,240,`<defs>${defs}</defs><rect width="408" height="240" fill="url(#glass)"/><rect width="408" height="240" fill="url(#shade)"/>`);
-// The only aperture is the polygon inside the 816 x 480 live host.
-const pane='M207 145H1132L1243 338L1093 606H203L69 377Z';
-const hole='M208 146H835L584 605H204L70 377Z';
-let panel=`<defs>${defs}<clipPath id="window"><path d="${pane}"/></clipPath></defs>`;
-panel+=`<path fill="black" fill-rule="evenodd" d="M47 135H875V622H47Z ${hole}"/>`;
+// The aperture stays inside the 864 x 480 live host. Leave a solid blue
+// margin by the D4 atlas and by all three speed digits.
+const pane='M98 145H1132L1243 338L1093 606H78L16 494V291Z';
+const hole='M99 146H845L756 310L726 496L666 605H79L17 494V291Z';
+const dash='M846 145H1270V607H665L726 496L756 310Z';
+let panel=`<defs>${defs}<clipPath id="instrument"><path d="${dash}"/></clipPath><clipPath id="window"><path d="${pane}"/></clipPath></defs>`;
+panel+=`<path fill="black" fill-rule="evenodd" d="M0 134H880V622H0Z ${hole}"/>`;
 panel+=`<g clip-path="url(#window)">`;
-panel+=paint('M835 145H1270V607H583Z','url(#blue)');
-panel+=paint('M835 145H1270V607H583Z','url(#shade)');
+panel+='<g clip-path="url(#instrument)">';
+panel+=paint(dash,'url(#blue)');
+panel+=paint(dash,'url(#shade)');
 panel+=paint('M1143 144L892 607H1100L1255 327Z','#001458',.32);
 panel+=paint('M838 143H1138L1165 190L810 194Z','#008bff',.12);
 panel+=paint('M786 234L1191 234L1101 399H695Z','url(#band)');
@@ -74,12 +82,13 @@ panel+=line('M695 400H1101L1191 235','#318afa',2,.55);
 panel+=line('M677 401H1099L1147 315','#66b0ff',1,.55);
 panel+=line('M1001 590L1187 243','#000927',2,.54);
 panel+=line('M1004 590L1190 243','#609bff',1,.36);
-panel+=line('M832 145L579 607','#020923',9,.44);
-panel+=line('M836 145L583 607','#0280ff',2,.92);
-panel+=line('M203 151H1133','#a6f2ff',2,.32);
-panel+=stripes(850,188,30,18);
+panel+='</g>';
+panel+=line('M844 145L754 310L724 496L663 607','#020923',9,.44);
+panel+=line('M846 145L756 310L726 496L665 607','#0280ff',2,.92);
+panel+=line('M96 151H1133','#a6f2ff',2,.32);
+panel+=sportMark();
 panel+='</g>'+line(pane,'#031339',6)+line(pane,'url(#rim)',2);
-panel+=line('M205 612H1095L1249 338','#003098',3,.8);
+panel+=line('M80 612H1095L1249 338','#003098',3,.8);
 panel+=line('M536 624H1109L1368 152','#09367a',3,.6);
 panel+=paint('M864 647H1090L1291 647L1550 649H350Z','url(#floor)');
 // Tach coordinates are in physical pixels: x=1150 + .56*(588-y).
@@ -104,20 +113,21 @@ panel+=line('M1430 91H1537','#f35564',1);
 panel+=line('M1124 615H1257','#411320',2);
 // The two instruments share a slash angle with the rev counter.
 for(const x of [1488,1680]){
-    const red=x===1488?-180:-15;
     panel+='<g transform="translate('+x+' 588) skewX(-29.248826)">';
     panel+=paint('M-2 1V-193H26V1Z','#162338');
     panel+=line('M0 0V-192H24V0Z','#76859a',1.5);
-    for(let i=0;i<=8;i++) panel+=line(`M-6 ${-i*24}h${i%4?-8:-16}`,i===0&&x===1680||i===8&&x===1488?'#fb3246':'#b4c3d6',i%4?2:3);
-    panel+=line(`M29 ${red-12}v24`,'#ff273d',4);
+    for(let i=0;i<=8;i++) panel+=line(`M-6 ${-i*24}h${i%4?-8:-16}`,i===0&&x===1680?'#fb3246':'#b4c3d6',i%4?2:3);
+    if(x===1680) panel+=line('M29 -27v24','#ff273d',4);
     panel+='</g>';
 }
-panel+=line('M1499 348H1522L1537 360L1556 349L1560 353L1540 375H1505L1495 364H1489V354H1499ZM1514 339V348M1504 339H1524','#e7efff',3.3);
-panel+=paint('M1560 366Q1549 381 1560 381Q1571 381 1560 366','#e7efff');
+// Oil can, hollow grip, filler cap, raised spout and separate drop.
+panel+='<g transform="translate(1488 334)" fill="#e7efff">';
+panel+='<path fill-rule="evenodd" d="M21 2H43V6H34V12H43L50 19L72 10L78 15L75 18L71 15L51 39Q50 41 47 41H21Q18 41 17 39L4 26Q2 24 2 21V13Q2 10 5 10H15L20 14L23 12H30V6H21ZM7 15V22L15 30V18L13 15Z"/>';
+panel+='<path d="M75 23C74 27 69 32 69 36A6 6 0 0 0 81 36C81 32 76 27 75 23Z"/></g>';
 panel+=line('M1712 377V343Q1712 339 1716 339H1736Q1740 339 1740 343V377M1706 377H1746M1714 356H1738M1740 359Q1749 359 1749 365V369Q1749 375 1754 375Q1759 375 1759 370V350L1748 339M1758 350V356H1754L1750 351V344','#e7efff',3.5);
 panel+=line('M140 647H1810','url(#floor)',2);
 // Bake at native resolution. Static labels are localized by the vehicle font at load time.
-raster('shell',536,248,'<g transform="scale(.5) translate(-48 -134)">'+panel+'</g>');
+raster('shell',560,248,'<g transform="scale(.5) translate(0 -134)">'+panel+'</g>');
 raster('plate',712,552,'<g transform="translate(-1120 -72)">'+panel+'</g>');
 const output=path.resolve(__dirname,'../apps/threeads_cluster/msport_art.js');
 fs.writeFileSync(output, "'use strict';\n// Generated by scripts/bake-msport.js. Width, height, deflated pixels.\nmodule.exports = "+JSON.stringify(art,null,2)+';\n');
