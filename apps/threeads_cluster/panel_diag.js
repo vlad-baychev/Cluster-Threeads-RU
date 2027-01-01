@@ -58,7 +58,9 @@ class PanelDiag {
     roadSample(road, sport) {
         if (!road) return;
         const x = this.X;
-        if (typeof road.mode === 'string' && FIELDS.X.slice(0, 5).indexOf(road.mode) >= 0) x[road.mode]++;
+        // Preserve the QR field order: X[1] still means phone + BMW display.
+        const mode = road.mode === 'phone' ? 'on' : road.mode;
+        if (typeof mode === 'string' && FIELDS.X.slice(0, 5).indexOf(mode) >= 0) x[mode]++;
         if (road.open) x.open++;
         if (road.metric) x.metric++;
         if (road.permitted) x.permitted++;
@@ -80,11 +82,14 @@ class PanelDiag {
         if (t && t.cameraLimit && (t.limitSource === 'sli' || t.limitSource === 'dass')) this.L.shown++;
         this.S[state(input.display, now)]++;
         if (mode === 'dass') this.D[state(input.dass, now)]++;
+        if (t && (input.road || t.msport)) {
+            const cards = t.roadCards || t.sport;
+            this.cameraSample(input.cameras, input.camerasOn, cards);
+            this.roadSample(input.road, cards);
+        }
         if (t && t.msport) {
             this.sport = true;
             const layers = input.layers || {}, links = input.sport || {};
-            this.cameraSample(input.cameras, input.camerasOn, t.sport);
-            this.roadSample(input.road, t.sport);
             if (FIELDS.W.slice(0, 6).indexOf(links.primaryState) >= 0) this.W[links.primaryState]++;
             if (links.splitState === 'wheel' || links.splitState === 'hands') this.W.splitWheel++;
             if (links.combinedState === 'wheel' || links.combinedState === 'hands') this.W.combinedWheel++;
@@ -164,7 +169,7 @@ class PanelDiag {
     }
     text() {
         return Object.keys(FIELDS).filter(g => ('NTCWHQXYZ'.indexOf(g) < 0 || FIELDS[g].some(k => this[g][k])) &&
-            (g !== 'D' || this.L.dass) && (this.sport || 'GAPBRCWHQXYZ'.indexOf(g) < 0))
+            (g !== 'D' || this.L.dass) && (this.sport || 'GAPBRWHQ'.indexOf(g) < 0))
             .map(g => g + ' ' + FIELDS[g].map(k => Math.min(999999, this[g][k])).join(',')).join('\n');
     }
 }

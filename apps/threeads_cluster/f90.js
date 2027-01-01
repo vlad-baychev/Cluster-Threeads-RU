@@ -24,26 +24,24 @@ vec4 smallHand(vec2 p,bool left) {
     if(v<0.) return vec4(0.);
     vec2 d=p-vec2(left ? 198. : 1722.,461.);
     vec2 q=along(d,(left ? 128. : 52.)+(left ? 104. : -104.)*v);
-    float h=6.5-.081*(q.x-24.);
+    float h=5.1-.059*(q.x-24.);
     float a=edge(min(h-abs(q.y),min(q.x-24.,97.-q.x)));
     float light=1.-smoothstep(.1,2.1,abs(q.y+.33*h));
     vec3 red=mix(vec3(.58,.005,.044),vec3(1.,.045,.14),smoothstep(-.2,2.,h-abs(q.y)));
     return vec4(mix(red,vec3(1.,.52,.46),.62*light),a);
 }
 vec4 hub(vec2 d,float r) {
-    // Layer a turned rim, a recessed red reflection and a satin top.
-    float lit=clamp(.5-.006*d.x-.008*d.y,0.,1.);
-    float glint=1.-smoothstep(0.,9.,abs(d.x+.55*d.y+11.));
-    float bottom=smoothstep(-10.,35.,d.y);
-    vec3 rim=mix(vec3(.11,.13,.16),vec3(.76,.80,.85),lit)+.23*glint;
-    vec3 side=mix(vec3(.06,.07,.095),vec3(.90,.018,.105),bottom);
-    float l=1.-smoothstep(0.,38.,abs(d.x+.45*d.y+19.));
-    vec3 face=vec3(.025,.028,.041)+(.08+.21*lit)*lit*vec3(.82,.88,1.)+.052*l;
-    vec3 metal=mix(rim,side,smoothstep(1.0,2.2,46.-r));
-    metal=mix(metal,vec3(.035,.035,.048),smoothstep(3.,4.,46.-r));
-    float cap=length((d+vec2(0.,1.4))*.25)*4.;
-    metal=mix(metal,mix(.50*rim,face,smoothstep(.35,2.,40.-cap)),edge(40.-cap));
-    return coat(vec4(0.,0.,0.,.70*(1.-smoothstep(46.,54.,r-.08*d.y))),metal,edge(46.-r));
+    // Thin steel bezel with two opposing highlights and a recessed black cap.
+    float k=(d.x+.60*d.y)*.018;
+    float glint=1.-smoothstep(.0,.75,abs(k));
+    float bounce=smoothstep(.55,1.08,-k);
+    vec3 rim=mix(vec3(.22,.25,.30),vec3(.99,.97,.90),glint)+.46*bounce;
+    rim+=.32*(1.-smoothstep(0.,1.4,abs(r-47.6)));
+    float lap=1.-smoothstep(0.,32.,abs(d.x+.6*d.y+21.));
+    vec3 cap=vec3(.03,.034,.049)+vec3(.095,.106,.12)*lap+.04*smoothstep(32.,43.,r);
+    vec3 metal=mix(cap,.32*rim,smoothstep(39.,41.,r));
+    metal=mix(metal,rim,smoothstep(42.,44.,r));
+    return coat(vec4(0.,0.,0.,.70*(1.-smoothstep(49.,57.,r-.08*d.y))),metal,edge(49.-r));
 }
 void main() {
     vec2 p=v_uv*vec2(1920.,560.);
@@ -63,23 +61,24 @@ void main() {
         vec2 q=along(d,(left ? 126. : 180.)+234.*drive.x);
         float x=q.x, y=q.y;
         if(x> -96. && x<292. && abs(y)<23.) {
-            // Shallow trapezoid, silver counterweight and a narrow bright tip.
-            float h=6.-.019*abs(x)-.006*max(-x,0.);
-            float ends=min(283.-x,x+88.);
-            float bevel=min(h-abs(y),ends);
+            // Red lacquer extends into a silver spine. The tail has a dark
+            // channel and a polished rim rather than a second luminous hand.
+            float h=6.9-.017*abs(x)-.025*max(-x,0.);
+            float ends=min(284.-x,x+93.);
+            float edgeDist=min(h-abs(y),ends);
             float shade=smoothstep(-5.,1.,min(h-abs(y-4.),ends+1.));
-            c=coat(c,vec3(0.),.64*shade);
-            float glow=smoothstep(-3.,.6,min(h-abs(y-2.2),ends));
-            float tint=smoothstep(-22.,9.,x)*(1.-smoothstep(54.,177.,x))+.91*smoothstep(246.,279.,x);
-            c=coat(c,vec3(.91,.006,.046),glow*tint*.70);
+            c=coat(c,vec3(0.),.65*shade);
+            float tint=.94*smoothstep(171.,254.,x)+.85*(1.-smoothstep(5.,54.,abs(x)));
+            float glow=smoothstep(-5.,1.,min(h-abs(y-1.),ends));
+            c=coat(c,vec3(.91,.006,.046),glow*tint*.68);
             float f=y/max(h,.45);
-            float spec=1.-smoothstep(0.,.38,abs(f+.40));
-            float ridge=1.-smoothstep(.10,.99,abs(f));
-            vec3 silver=mix(vec3(.40,.47,.54),vec3(.96,.97,1.),ridge)+.36*spec;
-            vec3 enamel=mix(vec3(.56,.005,.043),vec3(1.,.046,.14),ridge)+vec3(.42,.40,.34)*spec;
-            vec3 top=mix(silver,enamel,tint);
-            top=mix(top,vec3(1.,.98,.96),.55*(1.-smoothstep(.1,1.1,abs(x+85.))));
-            c=coat(c,top,edge(bevel));
+            float spec=1.-smoothstep(0.,.29,abs(f+.52));
+            float ridge=1.-smoothstep(.05,.95,abs(f));
+            vec3 silver=mix(vec3(.53,.57,.60),vec3(1.,.99,.94),ridge)+.44*spec;
+            vec3 red=mix(vec3(.68,.0,.052),vec3(1.,.024,.085),ridge)+vec3(.30,.23,.22)*spec;
+            vec3 top=mix(silver,red,tint);
+            top=mix(top,vec3(.11,.12,.15),smoothstep(.5,2.1,edgeDist)*(1.-smoothstep(-36.,-16.,x)));
+            c=coat(c,top,edge(edgeDist));
         }
     }
     gl_FragColor=straight(c);
@@ -107,7 +106,7 @@ function sample(u) {
     const oil=u.u_aux[0]>=0 ? axis(52-104*u.u_aux[0]) : null;
     function smallHand(dx,dy,v) {
         const x=dx*v[0]+dy*v[1], y=dy*v[0]-dx*v[1];
-        const h=6.5-.081*(x-24), a=edge(min(h-abs(y),x-24,97-x));
+        const h=5.1-.059*(x-24), a=edge(min(h-abs(y),x-24,97-x));
         if(!a) return clear;
         const light=1-smooth(.1,2.1,abs(y+.33*h));
         const red=blend([.58,.005,.044],[1,.045,.14],smooth(-.2,2,h-abs(y)));
@@ -115,19 +114,16 @@ function sample(u) {
         return [c[0],c[1],c[2],a];
     }
     function hub(dx,dy,r) {
-        const lit=min(1,max(0,.5-.006*dx-.008*dy));
-        const glint=1-smooth(0,9,abs(dx+.55*dy+11));
-        const rim=blend([.11,.13,.16],[.76,.80,.85],lit).map(n=>n+.23*glint);
-        const side=blend([.06,.07,.095],[.90,.018,.105],smooth(-10,35,dy));
-        const l=1-smooth(0,38,abs(dx+.45*dy+19));
-        const t=(.08+.21*lit)*lit;
-        const face=[.025+t*.82+.052*l,.028+t*.88+.052*l,.041+t+.052*l];
-        let metal=blend(rim,side,smooth(1,2.2,46-r));
-        metal=blend(metal,[.035,.035,.048],smooth(3,4,46-r));
-        const cap=Math.sqrt(dx*dx+(dy+1.4)*(dy+1.4));
-        metal=blend(metal,blend(rim.map(n=>.50*n),face,smooth(.35,2,40-cap)),edge(40-cap));
-        const c=[0,0,0,.70*(1-smooth(46,54,r-.08*dy))];
-        coat(c,metal,edge(46-r));
+        const k=(dx+.60*dy)*.018;
+        const glint=1-smooth(0,.75,abs(k)),bounce=smooth(.55,1.08,-k);
+        const rim=blend([.22,.25,.30],[.99,.97,.90],glint).map(n=>
+            n+.46*bounce+.32*(1-smooth(0,1.4,abs(r-47.6))));
+        const lap=1-smooth(0,32,abs(dx+.6*dy+21));
+        const cap=[.03,.034,.049].map((n,i)=>n+[.095,.106,.12][i]*lap+.04*smooth(32,43,r));
+        let metal=blend(cap,rim.map(n=>.32*n),smooth(39,41,r));
+        metal=blend(metal,rim,smooth(42,44,r));
+        const c=[0,0,0,.70*(1-smooth(49,57,r-.08*dy))];
+        coat(c,metal,edge(49-r));
         return c;
     }
     return function(px,py) {
@@ -144,20 +140,20 @@ function sample(u) {
             const x=dx*v[0]+dy*v[1], y=dy*v[0]-dx*v[1];
             if(x> -96 && x<292 && abs(y)<23) {
                 if(!c) c=[0,0,0,0];
-                const h=6-.019*abs(x)-.006*max(-x,0);
-                const ends=min(283-x,x+88), bevel=min(h-abs(y),ends);
-                coat(c,black,.64*smooth(-5,1,min(h-abs(y-4),ends+1)));
-                const glow=smooth(-3,.6,min(h-abs(y-2.2),ends));
-                const tint=smooth(-22,9,x)*(1-smooth(54,177,x))+.91*smooth(246,279,x);
-                coat(c,[.91,.006,.046],glow*tint*.70);
+                const h=6.9-.017*abs(x)-.025*max(-x,0);
+                const ends=min(284-x,x+93), edgeDist=min(h-abs(y),ends);
+                coat(c,black,.65*smooth(-5,1,min(h-abs(y-4),ends+1)));
+                const tint=.94*smooth(171,254,x)+.85*(1-smooth(5,54,abs(x)));
+                const glow=smooth(-5,1,min(h-abs(y-1),ends));
+                coat(c,[.91,.006,.046],glow*tint*.68);
                 const f=y/max(h,.45);
-                const spec=1-smooth(0,.38,abs(f+.40));
-                const ridge=1-smooth(.10,.99,abs(f));
-                const silver=blend([.40,.47,.54],[.96,.97,1],ridge).map(n=>n+.36*spec);
-                const enamel=blend([.56,.005,.043],[1,.046,.14],ridge);
-                enamel[0]+=.42*spec; enamel[1]+=.40*spec; enamel[2]+=.34*spec;
-                const top=blend(blend(silver,enamel,tint),[1,.98,.96],.55*(1-smooth(.1,1.1,abs(x+85))));
-                coat(c,top,edge(bevel));
+                const spec=1-smooth(0,.29,abs(f+.52));
+                const ridge=1-smooth(.05,.95,abs(f));
+                const silver=blend([.53,.57,.60],[1,.99,.94],ridge).map(n=>n+.44*spec);
+                const red=blend([.68,0,.052],[1,.024,.085],ridge);
+                red[0]+=.30*spec; red[1]+=.23*spec; red[2]+=.22*spec;
+                const top=blend(blend(silver,red,tint),[.11,.12,.15],smooth(.5,2.1,edgeDist)*(1-smooth(-36,-16,x)));
+                coat(c,top,edge(edgeDist));
             }
         }
         if(!c || !c[3]) return clear;
@@ -187,7 +183,7 @@ function tangent(th,cv,str,cx,cy,angle,w) {
 }
 function face(th,bitmap,label,decode) {
     const ru=th.lang==='ru',us=th.u.temp==='F',mph=th.u.speed==='mph';
-    bitmap(th,0,80,decode(baked.base),4);
+    bitmap(th,0,80,decode(baked.base),5);
     bitmap(th,480,440,decode(baked.ribbon),2,2);
     for(const right of [false,true]) {
         const d=decode(baked[right?'rev':mph?'driveUS':'drive']);
@@ -231,12 +227,12 @@ function meter(th,c) {
         cv.blit({w,h:sz,d:th.art.label(text,w,sz,col||'#edf2fa','center')},cx-w/2,y);
     }
     const poly=(ps,color)=>cv.fillPolys([ps],color);
-    poly([[0,56],[42,12],[55,8],[405,8],[418,12],[460,56],[417,29],[43,29]],'#455872');
-    poly([[4,56],[46,15],[58,12],[402,12],[414,15],[456,56],[415,21],[45,21]],'#d5e0eb');
+    poly([[0,56],[42,12],[55,8],[405,8],[418,12],[460,56],[417,29],[43,29]],'#334152');
+    poly([[4,56],[46,15],[58,12],[402,12],[414,15],[456,56],[415,21],[45,21]],'#adbbcb');
     poly([[20,55],[46,20],[414,20],[440,55]],'#131e2c');
     for(let i=-5;i<16;i++) {
         const v=131+17*i, skew=1.1*(8-i);
-        poly([[v+skew,26],[v+16+skew,26],[v+16,42],[v,42]],i<0?'#317cac':'#495467');
+        poly([[v+skew,26],[v+16+skew,26],[v+16,42],[v,42]],i<0?'#367790':'#343f51');
         const end=Math.min(16,x-v);
         if(i>=0 && end>0)poly([[v+skew,26],[v+end+skew,26],[v+end,42],[v,42]],'#f5f8ff');
     }
@@ -254,7 +250,7 @@ function trip(th) {
     if(s.gearOn!==gearOn){th.cr.set(s.gearRef,{visible:gearOn});s.gearOn=gearOn;}
     // On the main view ACC and steering sit in the road. Move them clear
     // of the BC pages while the trip computer occupies the middle.
-    const top=!!th.bcCentered;
+    const top=!!(th.bcCentered || s.cameraKey || s.lightKey);
     if(s.top!==top) {
         const r=th.refs;
         if(r.lateral)th.cr.set(r.lateral,top?{x:343,y:48}:{x:884,y:496});

@@ -178,6 +178,13 @@ function trip(th) {
         s.mapVisible=th.open;
     }
     const visible=!th.open && !th.bcCentered && !th.cardVis && !th.quarantine && th.ready!==false;
+    // Keep fuel consumption and average speed legible when no video is hosted.
+    const inset=!!(visible && (s.cameraKey || s.lightKey));
+    if(inset!==!!s.inset) {
+        th.cr.set(s.trip,inset ? {x:314,y:246,w:380,h:223} : {x:191,y:232,w:464,h:272});
+        th.cr.set(s.cameraRef,{y:inset?278:403});
+        s.inset=inset;
+    }
     if(!visible) {
         if(s.tripShown) th.cr.set(s.trip,{visible:false});
         s.tripShown=false;
@@ -269,8 +276,6 @@ function speedcamType(event) {
     return event.source === 'speedcam' && typeof event.type === 'string' &&
         Object.prototype.hasOwnProperty.call(SPEEDCAM_LABELS, event.type) ? SPEEDCAM_LABELS[event.type] : null;
 }
-// The lower left is clear of the turn, lanes, route marker and bottom readouts.
-// No layer is allocated until the first verified event on a live map.
 function cameraText(event, ru) {
     if (!event) return null;
     if (event.kind === 'inside') return [ru ? 'Контроль' : 'Zone', ru ? 'На участке' : 'In zone'];
@@ -283,8 +288,29 @@ function cameraText(event, ru) {
     if (type) return [type[ru ? 0 : 1], length];
     return [event.kind === 'point' ? (ru ? 'Камера' : 'Camera') : (ru ? 'До участка' : 'Zone ahead'), length];
 }
+// Use one image per panel. Horizontal pairs stay between the
+// Classic/F90 dials or below the Sport power rows. On map layouts stack by
+// the edge so that both the current position and the turn remain visible.
+function roadBox(th) {
+    if (th.classic) return {x:790,y:439,w:340,h:62,row:true};
+    if (th.id8 === 'f90') return {x:768,y:466,w:384,h:70,row:true};
+    if (th.id8 === 'id8map') return {x:600,y:420,w:212,h:162};
+    if (th.id8) return {x:744,y:474,w:432,h:78,row:true};
+    return th.msport ? {x:94,y:403,w:212,h:162} : {x:105,y:479,w:212,h:162};
+}
+// B8 can exhaust the panel layer budget after music, signs and BC pages.
+// Reserve its hidden slot before optional widgets. Other panels allocate lazily.
+function roadLayer(th) {
+    const s=th.roadCards, box=roadBox(th), width=box.row?432:212, h=box.row?78:162;
+    // Keep F90 within the renderer's two-buffer budget at display resolution.
+    const scale=th.id8==='f90'?box.w/width:2;
+    if (!s.cameraRef) s.cameraRef = th.cr.image({target:'panel',klass:'overlay',z:5,
+        x:box.x,y:box.y,w:box.w,h:box.h,iw:Math.round(width*scale),ih:Math.round(h*scale),sampling:'bilinear',visible:false});
+    if (!s.cameraRef) s.cameraFailed=true;
+    return {box,width,h,scale};
+}
 function routeCamera(th, event, light) {
-    const s = th.sport;
+    const s = th.roadCards;
     if (!s || s.cameraFailed) return;
     const ru = th.lang === 'ru', text = cameraText(event, ru);
     const speedcam = text && speedcamType(event);
@@ -301,44 +327,43 @@ function routeCamera(th, event, light) {
         return;
     }
     if (s.cameraKey === key && s.lightKey === lightKey) return;
-    const w=212, h=162;
-    if (!s.cameraRef) s.cameraRef = th.cr.image({target:'panel',klass:'overlay',z:5,
-        x:th.id8 ? 600 : 94,y:th.id8 ? 420 : 403,w,h,iw:w*2,ih:h*2,sampling:'bilinear',visible:false});
-    if (!s.cameraRef) { s.cameraFailed=true; return; }
+    const {box,width,h,scale}=roadLayer(th), w=212;
+    if (!s.cameraRef) return;
     let gfx;
     try { gfx=require('./kit/canvas'); } catch(e) { gfx=require('../../kit/runtime/canvas'); }
-    const c=new gfx.ScaledCanvas(w,h,2), amber='#ffbf52', dark='#081322', white='#f8fbff';
+    const c=new gfx.ScaledCanvas(width,h,scale), amber='#ffbf52', dark='#081322', white='#f8fbff';
     c.clear([0,0,0,0]);
-    function card(y, lines, color, size, stripe) {
-        c.card(1,y+1,w-2,76,12,[[0,[14,25,40,248]],[1,[4,10,19,247]]]);
-        c.strokeRoundRect(1,y+1,w-2,76,12,1,'#405268');
-        c.line(74,y+14,74,y+64,1,'#354554');
-        if (stripe) c.roundRect(11,y+1,w-22,4,2,stripe);
+    function card(x, y, lines, color, size, stripe) {
+        c.card(x+1,y+1,w-2,76,12,[[0,[14,25,40,248]],[1,[4,10,19,247]]]);
+        c.strokeRoundRect(x+1,y+1,w-2,76,12,1,'#405268');
+        c.line(x+74,y+14,x+74,y+64,1,'#354554');
+        if (stripe) c.roundRect(x+11,y+1,w-22,4,2,stripe);
         const label={literal:true,align:'center',font:'label'};
         const em=stripe && c.textWidth(lines[0],21,label)>126 ? 18 : 21;
-        c.text(lines[0],142,y+28,em,color,label);
-        c.text(lines[1],142,y+63,size,white,{literal:true,align:'center',font:'bold'});
+        c.text(lines[0],x+142,y+28,em,color,label);
+        c.text(lines[1],x+142,y+63,size,white,{literal:true,align:'center',font:'bold'});
     }
     if (signal) {
         // A neutral symbol indicates a junction only, never permission to proceed.
-        const y=text ? 0 : 84;
-        card(y,signal,white,34);
-        c.strokeRoundRect(25,y+12,27,54,9,3,white);
-        for (const cy of [24,39,54]) c.circle(38.5,y+cy,4.7,white);
+        const x=box.row&&!text?110:0, y=box.row||text?0:84;
+        card(x,y,signal,white,34);
+        c.strokeRoundRect(x+25,y+12,27,54,9,3,white);
+        for (const cy of [24,39,54]) c.circle(x+38.5,y+cy,4.7,white);
     }
     if (text) {
+        const x=box.row?(signal?220:110):0, y=box.row?0:84;
         const stripe=speedcam && (over?'#ff3e4b':'#ffd13a');
-        card(84,text,over?'#ff897f':amber,event.kind==='inside'?24:34,stripe);
+        card(x,y,text,over?'#ff897f':amber,event.kind==='inside'?24:34,stripe);
         if (limit !== null) {
             const size=limit<100 ? 34 : 28;
-            c.circle(38,124,29,'#ffffff');
-            c.arc(38,124,23.5,29,0,360,'#db231e');
-            c.text(String(limit),38,124+size*.36,size,'#101318',{font:'bold',literal:true,align:'center'});
+            c.circle(x+38,y+40,29,'#ffffff');
+            c.arc(x+38,y+40,23.5,29,0,360,'#db231e');
+            c.text(String(limit),x+38,y+40+size*.36,size,'#101318',{font:'bold',literal:true,align:'center'});
         } else {
-            c.strokeRoundRect(17,105,44,31,5,3,amber);
-            c.circle(42,120,10,amber); c.circle(42,120,7,dark);
-            c.circle(42,120,3.8,amber); c.circle(24,112,2,amber);
-            c.line(39,137,39,143,3,amber); c.line(28,143,50,143,3,amber);
+            c.strokeRoundRect(x+17,y+21,44,31,5,3,amber);
+            c.circle(x+42,y+36,10,amber); c.circle(x+42,y+36,7,dark);
+            c.circle(x+42,y+36,3.8,amber); c.circle(x+24,y+28,2,amber);
+            c.line(x+39,y+53,x+39,y+59,3,amber); c.line(x+28,y+59,x+50,y+59,3,amber);
         }
     }
     const d=c.canvas.d;
@@ -352,5 +377,5 @@ function routeCamera(th, event, light) {
     s.lightKey=lightKey;
 }
 
-module.exports={routeCamera,cameraText,layout,boxes,assist,sign,limits,oilLevel,digitAtlas,build,gear,trip,auxiliary,FS,sample,setRpm,rpmStep,stopRpm,
+module.exports={roadLayer,routeCamera,cameraText,layout,boxes,assist,sign,limits,oilLevel,digitAtlas,build,gear,trip,auxiliary,FS,sample,setRpm,rpmStep,stopRpm,
     turnCard:Classic.turnCard,shade:Classic.shade,media:Music.render,recoverMusic:Music.recover,resetMusic:Music.reset};

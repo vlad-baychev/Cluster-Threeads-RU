@@ -84,6 +84,7 @@ class Theme extends EventEmitter {
         this.videoPanel = !this.id8 || this.id8 === 'id8map';
         this.classic = !this.msport && o.classic === true;
         this.fixed = this.classic || this.msport;
+        this.reserveRoad = !this.fixed && !!o.reserveRoad;
         this.scene = this.id8 ? require('./id8').create(this.id8) : this.msport ? require('./msport') : Classic;
         this.v = U.labels(this.fixed ? this.scene.layout(L.B8) : L.mapLayout(this.mapSize, o.mapPosition, o.turnPosition), this.u);
         this.mapHost = L.hostOpts(this.v);
@@ -185,6 +186,8 @@ class Theme extends EventEmitter {
         this._buildTemps();
         if (this.fixed) this.scene.build(this);
         else this._buildRpmBar();
+        this.roadCards = this.sport || {};
+        if (this.reserveRoad) require('./msport').roadLayer(this);
         this._buildClock(); this._clock();
         this._buildBc();
         this._buildNoPhone();
@@ -220,9 +223,9 @@ class Theme extends EventEmitter {
             }
             this.setLateral(null);
             this.setCockpit(null);
+            this.setRouteCamera(null);
+            this.roadCards.cameraFailed = false;
             if (this.msport) {
-                this.setRouteCamera(null);
-                if (this.sport) this.sport.cameraFailed = false;
                 this._hideTrack();
                 this.scene.resetMusic(this);
                 this._resetPanel();
@@ -256,6 +259,7 @@ class Theme extends EventEmitter {
             }
             if (reason) { this.setCockpit(null); this.setEngineNumbers(false); this.setLateral(null); this.setStandstill(null); this.setCameraLimit(null); this.setTurn(null, null); }
             this.quarantine = reason || '';
+            if (reason) this.setRouteCamera(null);
             if (this.id8) this.scene.trip(this);
             if (this.msport) this.scene.media(this);
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
@@ -485,7 +489,7 @@ class Theme extends EventEmitter {
     /** 0.9.0: which warning is shown (warn.js view(): null or { level, text, fresh, more }). */
     setWarn(w) {
         this.warnIn = w || null;
-        if (w && this.msport) this.setRouteCamera(null);
+        if (this._roadBlocked()) this.setRouteCamera(null);
         if (this.fixed) this.scene.media(this);
         // 0.20.1: an open door is written under the car while the engine is off, not here too
         if (w && w.door && this.carSt && this.carSt.mode === 'stopped') w = w.more ? w.cc || null : null;
@@ -554,11 +558,6 @@ class Theme extends EventEmitter {
 
     _panelEvent(ref, state) {
         if (!ref) return;
-        if (this.sport && ref === this.sport.cameraRef && state === 'error') {
-            this.setRouteCamera(null);
-            this.sport.cameraFailed = true;
-            return;
-        }
         const s = this.panelState, r = this.refs;
         const fontError = !this.trackBitmap && state === 'error' && (ref === this.trackAtlas || (this.fontRefs && ref === this.fontRefs.small));
         let key;
@@ -612,12 +611,28 @@ class Theme extends EventEmitter {
         this.coKeys[key] = id;
     }
 
-    /** M Sport only. Closing the map also clears the event on reconnect. */
-    setRouteCamera(event, light) {
-        if (!this.msport) return;
-        const show = this.open && !this.quarantine && !this.carSt &&
-            this.phone !== false && this.ready !== false && !this.bcCentered && !this.warnIn;
-        this.scene.routeCamera(this, show ? event : null, show ? light : null);
+    // The renderer owns the panel independently of CarPlay's map window.
+    // Yield to urgent Check Control messages and the centred BC pages.
+    _roadBlocked() {
+        const w = this.warnIn;
+        return this.quarantine || this.carSt || this.ready === false || this.bcCentered ||
+            (w && (w.level !== 'yellow' || w.fresh));
+    }
+
+    /** A phone disconnection invalidates only a camera supplied by that phone. */
+    setRouteCamera(event, light, fromPhone) {
+        const s = this.roadCards;
+        if (!s || s.cameraFailed) return;
+        if (this._roadBlocked()) event = light = null;
+        const phone = fromPhone === undefined ? event && event.source !== 'speedcam' && event.source !== 'bmw' : fromPhone;
+        if (phone && this.phone === false) event = null;
+        if (!event && !light && !s.cameraKey && !s.lightKey) return;
+        const showing = !!(s.cameraKey || s.lightKey);
+        require('./msport').routeCamera(this, event, light);
+        s.phoneCamera = !!(s.cameraKey && phone);
+        s.lightMetres = s.lightKey ? light.metres : null;
+        if (showing !== !!(s.cameraKey || s.lightKey) && this.msport && (!this.id8 || this.id8 === 'f90'))
+            this.scene.trip(this);
     }
 
     /** Keep optional indicators outside the speed, gear, warnings and map guidance. */
@@ -761,6 +776,9 @@ class Theme extends EventEmitter {
         const was = this.phone;
         this.phone = on === undefined || on === null ? undefined : !!on;
         if (this.phone === was) return;
+        const s = this.roadCards;
+        if (this.phone === false && s && s.phoneCamera)
+            this.setRouteCamera(null, s.lightMetres ? { metres: s.lightMetres } : null);
         if (this.fixed) this._turnAgain();
         this._noPhoneVis();
         this.tick();
@@ -778,6 +796,7 @@ class Theme extends EventEmitter {
         this.ready = on === undefined || on === null ? undefined : !!on;
         if (this.msport && this.ready === false) { this.setGear(null); this.setPower(null,null); if (this.id8 === 'f90') this.setInstCons(null); }
         if (this.ready === was) return;
+        if (this.ready === false) this.setRouteCamera(null);
         if (this.fixed) this._turnAgain();
         this._noPhoneVis();
         this._carReady();
@@ -916,6 +935,7 @@ class Theme extends EventEmitter {
             fps: 1, sampling: 'bilinear', opacity: e0.op });
         cr.pixels(r.car, null, img.data);
         this.carSt = { mode: mode, t0: this.now(), out: null, refs: r, p: p, last: {} };
+        this.setRouteCamera(null);
         this._turnAgain();
         this._tripText();
         this._warnAgain();
@@ -1015,8 +1035,12 @@ class Theme extends EventEmitter {
         const PH = M.gradientImg(K.placeholder);
         r.phCover = img(C.x + CV.x, C.y + CV.y, CV.w, CV.h, CV.w, CV.h, 3);
         cr.pixels(r.phCover, null, M.coverPixels(PH, CV.w, CV.h, CV.r, J.scaleCrop));
-        r.phBg = img(Bg.x, Bg.y, Bg.w, Bg.h, Bg.iw, Bg.ih, 1, 'content');
-        cr.pixels(r.phBg, null, M.blurBg(PH, Bg, (y) => L.slantX(this.v, y), J.scaleCrop));
+        // The placeholder and cover never appear together. Share their 4 MB
+        // background slot on B8 to fund the independent road overlay.
+        const placeholder = M.blurBg(PH, Bg, (y) => L.slantX(this.v, y), J.scaleCrop);
+        if (this.reserveRoad) r.placeholder = placeholder;
+        else r.phBg = img(Bg.x, Bg.y, Bg.w, Bg.h, Bg.iw, Bg.ih, 1, 'content');
+        cr.pixels(r.phBg || r.bg, null, placeholder);
         // the volume
         // 0.22.10: as wide as "Volume 88" in the theme's language (the bigger font cut "Volume 12" under the card, a
         // user's photo 11.12.2026): it grows to the left, its right side stays under the card
@@ -1096,7 +1120,7 @@ class Theme extends EventEmitter {
             const LG = K.radio.logo;
             this.cr.pixels(r.logo, null, M.coverPixels(logo || img, LG.w, LG.h, LG.r, J.scaleCrop));
             this.cr.pixels(r.bg, null, M.blurBg(img || logo, K.bg, (y) => L.slantX(this.v, y), J.scaleCrop));
-        }
+        } else if (s.hasCover && r.placeholder) this.cr.pixels(r.bg, null, r.placeholder);
         s.hasCover = !!(img || logo);
         // 0.8.25: a station's wide image (Guerilla: a photo, not a logo) = like music; square (or a logo) = the logo
         s.wide = !logo && !!img && img.width / img.height > 1.3;
@@ -1120,8 +1144,9 @@ class Theme extends EventEmitter {
         [0, 1].forEach((i) => this.cr.set(r.title[i], { y: ty + i * K.title.lh, visible: on }));
         set(r.artist, on && !s.radio && s.artist !== '');
         set(r.card, on);
-        set(r.cover, cover); set(r.bg, cover || logo); set(r.logo, logo);
-        set(r.phCover, ph); set(r.phBg, ph);
+        set(r.cover, cover); set(r.bg, cover || logo || (!r.phBg && ph)); set(r.logo, logo);
+        set(r.phCover, ph);
+        if (r.phBg) set(r.phBg, ph);
         // radio: "90.8 MHz" under the logo, or on the time row (radio has no progress)
         // 0.8.28: under the logo, a two-line name ("RADIO ROMANIA / ACTUALITATI") moves the frequency down a row
         const ly = logo ? K.radio.label.y + (s.lines[1] ? K.title.lh : 0) : K.radio.wideLabelY;
@@ -1213,6 +1238,7 @@ class Theme extends EventEmitter {
         b.mode = mode;
         if (this.fixed) {
             this.bcCentered = mode === 1 || mode === 2 || mode === 4;
+            if (this.bcCentered) this.setRouteCamera(null);
             this.tick(); this._turnAgain(); this._noPhoneVis(); this._tripAlone();
             this.scene.media(this);
         }
@@ -1385,6 +1411,11 @@ class Theme extends EventEmitter {
     // The renderer reports the state of a layer, not a receipt for each string.
     // These observations never change the card, replay or navigation sources.
     _roadEvent(ref, state) {
+        if (ref && ref === this.roadCards.cameraRef && state === 'error') {
+            this.setRouteCamera(null);
+            this.roadCards.cameraFailed = true;
+            return;
+        }
         const r = this.refs.turn;
         if (!ref || !r || !this.cr.ready) return;
         if (state === 'error' && (ref === r.texts.road || ref === r.font_small)) this.roadLayer = 'refused';
@@ -1579,7 +1610,6 @@ class Theme extends EventEmitter {
             this.backingShown && this.mapIn && !!this.hosting && this.hosting.state === 'live';
         if (want !== this.open) {
             this.open = want;
-            if (!want && this.msport) this.setRouteCamera(null);
             this._shape();
             this.emit('window', want);
         }

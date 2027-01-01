@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Семь тем для ID7. Threeads, «Классика», M Sport, ID8 Road, ID8 Sport Display, ID8 Map view и F90. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.39",
+  "version": "0.22.40",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -133,13 +133,13 @@
       "playerState": "rs"
     },
     "de.bmw.infotainment.navigation.positioning.Positioning": {
-      "_optional": "M Sport SpeedCAM local positioning, read only and opt-in",
+      "_optional": "SpeedCAM local positioning, read only in GPS modes",
       "_instances": "Main_Instance",
       "currentLocation": "s",
       "demoModeActive": "rs"
     },
     "de.bmw.infotainment.navigation.foresight.MapApiLinksSD": {
-      "_optional": "M Sport road alerts on the current road (test), notifications only",
+      "_optional": "Road alerts on the current road, notifications only",
       "_instances": "1",
       "_broadcasts": [
         "linksFrame",
@@ -361,14 +361,12 @@
     {
       "key": "msportCameras",
       "label": "Road alerts",
-      "when": {
-        "clusterStyle": ["msport", "id8map"]
-      },
       "type": "choice",
-      "default": "on",
+      "default": "combined",
+      "aliases": { "on": "combined" },
       "options": [
         [
-          "on",
+          "phone",
           "CarPlay + BMW display"
         ],
         [
