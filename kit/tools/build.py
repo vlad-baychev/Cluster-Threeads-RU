@@ -670,6 +670,9 @@ def build(app_id, language='en', preview_only=False):
             # a committed pack (e.g. dtc_scanner/dtc_db.pack); a local folder of the same name replaces it
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', f))
             print('  %s (committed)' % f)
+    if app_id == 'threeads_cluster' and not preview_only:
+        import speedcam_data
+        speedcam_data.build(DIST, os.path.join(src, 'javascript', 'speedcam.bin'), fetch_assets)
     # kit runtime
     if app_id == 'dtc_scanner' and language in ('zh-CN', 'ru'):
         module = 'build_diagnostic_zh' if language == 'zh-CN' else 'build_diagnostic_ru'
