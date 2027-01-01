@@ -21,35 +21,45 @@ const defs='<defs>'+
     gradient('road','y',[[0,'0b101e'],[23,'192130'],[75,'202738'],[100,'0c101c',0]])+
     gradient('floor','x',[[0,'2a3749',0],[33,'566d8d'],[73,'202e47'],[100,'1d344c',0]])+
     gradient('side','y',[[0,'93b2d8'],[31,'f6f9ff'],[70,'d5e0f6'],[100,'738ba5',0]])+
-    radial('sky','344158','151b28')+radial('face','090b15','111624')+radial('shine','86abdb','29518a')+
-    radial('shadow','000000','000000')+'</defs>';
+    radial('sky','2c3343','161d2e')+radial('face','090b15','111624')+radial('shine','86abdb','29518a')+
+    gradient('beam','x',[[0,'394357',0],[26,'92a9c5'],[50,'fffff6'],[74,'92a9c5'],[100,'394357',0]])+
+    radial('shadow','000000','000000')+radial('white','fffef6','bcb3c4')+'</defs>';
 function ellipse(x,y,rx,ry,c,o) {
     return '<ellipse cx="'+x+'" cy="'+y+'" rx="'+rx+'" ry="'+ry+'" fill="url(#'+c+')" opacity="'+o+'"/>';
 }
+// Smoked glass with an illuminated horizon and brushed shoulders.
+// The space below the instrument hood stays free for live guidance.
 function background() {
-    let v=ellipse(960,345,1260,485,'sky',.59)+ellipse(960,450,485,199,'sky',.8);
+    let v=paint('M0 80H1920V640H0Z','#0a0d16')+ellipse(960,330,1270,485,'sky',.46);
     for(const x of [530,1390]) {
-        v+=ellipse(x,390,365,364,'shadow',.85)+ellipse(x,390,288,287,'face',.91);
+        v+=ellipse(x,390,345,338,'shadow',.85)+ellipse(x,390,295,295,'face',1);
+        v+=ellipse(x,245,268,146,'sky',.15);
     }
+    v+=ellipse(960,345,174,124,'white',.13)+ellipse(960,456,492,110,'shine',.19);
+    v+=paint('M757 78L794 115Q804 125 832 125H1088Q1116 125 1126 115L1163 78Z','#080b11',.63);
+    v+=ellipse(960,138,217,39,'shine',.36)+ellipse(960,137,138,12,'white',.36);
+    v+=line('M759 137H1161','url(#beam)',4,.83);
     return v+paint('M0 80H1920V640H0Z','url(#fade)');
 }
 function road() {
-    let v=paint('M900 454H1020L1326 640H594Z','url(#road)')+
-        ellipse(960,461,162,20,'shine',.52)+ellipse(960,471,86,11,'shine',.42);
+    let v=paint('M898 454H1022L1326 640H594Z','url(#road)')+
+        ellipse(960,461,162,20,'shine',.31)+ellipse(960,473,91,16,'shine',.51)+
+        ellipse(960,467,64,5,'shine',.35);
     for(const right of [false,true]) {
-        const d='M907 454Q887 457 856 476L585 644';
+        const d='M920 453Q900 453 866 474L590 639';
         v+='<g'+(right?' transform="translate(1920 0) scale(-1 1)"':'')+'>'+
-            paint('M904 454L741 462L496 640H522Z','url(#floor)',.54)+
-            paint('M904 456L815 463L510 640H571Z','url(#floor)',.32)+
-            line('M908 454L714 462','url(#ring)',3.2,.74)+
-            line(d,'url(#side)',19,.13)+line(d,'url(#side)',8,.28)+line(d,'url(#side)',4.2)+
-            line('M843 488L575 638','#ceddee',1.8,.28)+'</g>';
+            ellipse(726,549,210,108,'sky',.64)+
+            paint('M904 454L741 462L496 640H570Z','url(#floor)',.33)+
+            line('M920 453Q820 451 708 467','url(#inner)',4,.53)+
+            line(d,'#050813',23,.47)+line(d,'url(#side)',15,.12)+
+            line(d,'url(#side)',9,.38)+line(d,'url(#side)',5.5)+
+            line('M843 488L575 638','#ceddee',1.8,.22)+'</g>';
     }
     return v;
 }
 function small(right,alt) {
     const x=right?1722:198, y=541, a=right?52:128, b=right?-52:232;
-    let s=line(arc(x,y,99,a,b),'#566474',12,.67)+line(arc(x,y,100,a,b),'#f4f9ff',6);
+    let s=line(arc(x,y,102,a,b),'url(#ring)',10,.59)+line(arc(x,y,100,a,b),'#faf9f0',5.3);
     for(let i=0;i<=8;i++) {
         const t=a+(b-a)*i/8;
         s+=line('M'+xy(x,y,100,t)+'L'+xy(x,y,i%4?90:78,t),'#f2f6ff',i%4?2:6);
@@ -66,10 +76,12 @@ function small(right,alt) {
 function dial(right,alt) {
     const x=right?1390:530,y=390,a=right?180:126,b=a+234;
     const ring=r=>arc(x,y,r,a,b);
-    let s=line(ring(289),'#00030a',13,.6)+line(ring(298),'url(#ring)',1.4,.42)+
-        line(ring(287),'url(#ring)',9)+line(ring(283),'#fbfdff',4.4)+line(ring(279),'#c4d4e5',1.8,.4)+
-        line(ring(171),'url(#inner)',6)+line(ring(166),'#8fbdce',1.3,.5)+
-        line(arc(x,y,176,a+15,b-38),'#668093',1.4,.48);
+    let s=line(ring(290),'#02040a',17,.86)+line(ring(298),'url(#ring)',2.3,.55)+
+        line(ring(293),'url(#ring)',3.7,.34)+line(ring(286),'url(#ring)',9)+
+        line(ring(284),'#fffef2',4.5,.96)+line(ring(281),'#e9edf4',1.6,.57)+
+        line(ring(277),'#b6cad6',7,.052)+line(ring(171),'url(#inner)',5.5)+
+        line(ring(166),'#a1cbd9',1.25,.36)+line(arc(x,y,180,a+14,b-34),'#7a92a2',1.55,.55)+
+        line(arc(x,y,176,a+17,b-41),'#486274',2.4,.51);
     if(right) {
         s+=line(arc(x,y,282,a+234*.78,a+234*.88),'#ffb416',8)+
            line(arc(x,y,282,a+234*.88,b),'#ff1241',9)+
@@ -78,13 +90,14 @@ function dial(right,alt) {
     const divisions=right?25:alt?40:33, group=right?5:alt?4:3;
     for(let i=0;i<=divisions;i++) {
         const t=a+i*234/divisions, major=i%group===0;
-        s+=line('M'+xy(x,y,283,t)+'L'+xy(x,y,major?256:274,t),'#f9fcff',major?8:2.6,major?1:.84);
+        s+=line('M'+xy(x,y,283,t)+'L'+xy(x,y,major?260:275,t),'#f8f7ed',major?6.6:2.5,major?1:.76);
         if(!major)continue;
         const val=right?i/5:alt?i*5:i*10;
-        const radius=right?218:val<100?221:215;
+        const radius=right?221:val<100?222:217;
         const [cx,cy]=xy(x,y,radius,!right&&i===0?t-7:t).split(' ').map(Number);
-        const w=right?37:val<100?24:20;
-        s+=digits(val,cx,cy,w,right?33:25,'#f3f6f9');
+        const w=right?38:val<100?26:21;
+        s+=digits(val,cx+.8,cy+2,w,right?31:24,'#02040b');
+        s+=digits(val,cx,cy,w,right?31:24,'#efeee4');
     }
     if(right) {
         s+='<g transform="translate(1342 279) scale(.8)">'+
@@ -94,8 +107,8 @@ function dial(right,alt) {
     }
     return s;
 }
-// A soft quarter-size background; hash marks, digits and printed rings stay native.
-raster('base',480,140,defs+'<g transform="scale(.25) translate(0 -80)">'+background()+'</g>');
+// A soft one-fifth size background; hash marks, digits and printed rings stay native.
+raster('base',384,112,defs+'<g transform="scale(.2) translate(0 -80)">'+background()+'</g>');
 raster('ribbon',480,100,defs+'<g transform="scale(.5) translate(-480 -440)">'+road()+'</g>');
 for(const right of [false,true]) for(const alt of [false,true]) {
     const id=(right?'rev':'drive')+(alt?'US':'');
