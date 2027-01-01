@@ -23,7 +23,7 @@ class Cockpit {
         this.now = now;
         this.extra = new Extra.Monitor(signals, now);
         this.counts = {};
-        this.speedRaw = null;
+        this.speedRaw = this.limRaw = null;
         this.stop();
     }
     stop() {
@@ -32,17 +32,18 @@ class Cockpit {
         this.extra.stop();
     }
     enable(mode, metric) {
-        if (mode !== 'report' && mode !== 'panel') {
+        if (mode !== 'report' && mode !== 'panel' && mode !== 'strip') {
             if (this.enabled) this.stop();
             return false;
         }
         if (!this.enabled) {
             this.counts = { packets: 0, rpm: 0, oil: 0 };
-            this.speedRaw = null;
+            this.speedRaw = this.limRaw = null;
             this.enabled = true;
         }
         if (metric !== this.metric) this.value = null;
         this.metric = metric;
+        if (mode === 'strip' && this.mode !== 'strip') this.extra.stop();
         this.mode = mode;
         return true;
     }
@@ -58,31 +59,39 @@ class Cockpit {
             if (v.seen[key]) this.counts[key] = (this.counts[key] || 0) + 1;
         }
         if (v.speedRaw !== null) this.speedRaw = v.speedRaw;
+        if (v.mode === 'LIM' && v.speedMetric) this.limRaw = v.speedRaw;
+        this.hasLdm = !!data && (data.ldmIconId !== undefined || data.ldmIconState !== undefined);
         this.value = v;
     }
     report() {
-        return { enabled: this.enabled, counts: Object.assign({}, this.counts), speedRaw: this.speedRaw };
+        return { enabled: this.enabled, counts: Object.assign({}, this.counts), speedRaw: this.speedRaw, limRaw: this.limRaw };
     }
-    view(connected, scale, lateral) {
+    view(connected, scale, lateral, fallback) {
         if (!this.enabled) return null;
         const age = this.now() - this.at;
         if (!connected || !Number.isFinite(age) || age < 0 || age >= STALE_MS) this.value = null;
+        const v = this.value || {};
+        // Explicit OFF, malformed or conflicting primary indications take
+        // precedence. Never attach a previous setpoint to a DASS-only icon.
+        const backup = fallback && (!this.value || !this.hasLdm);
+        const row = backup ? { mode: fallback.mode, state: fallback.state, speed: null } : {
+            mode: v.mode, state: v.state, bars: v.bars, target: v.target,
+            speed: setting(v, scale), speedTone: v.speedTone
+        };
+        if (this.mode === 'strip') return row;
         const extra = this.extra.sync(true);
         Object.assign(this.counts, extra.counts);
         if (this.mode !== 'panel') return null;
-        const v = this.value || {};
         const alert = lateral && (lateral.hands || lateral.wheel === 'amber' || lateral.wheel === 'red');
         const sides = extra.sides || {};
-        return {
-            mode: v.mode, state: v.state, bars: v.bars, target: v.target,
-            speed: setting(v, scale), speedTone: v.speedTone,
+        return Object.assign(row, {
             arrowLeft: alert || sides.left ? null : v.arrowLeft,
             arrowRight: alert || sides.right ? null : v.arrowRight,
             left: !!sides.left, right: !!sides.right, hands: !!(lateral && lateral.hands),
             noPassing: !!v.noPassing, next: v.next,
             nearLeft: !!(extra.traffic && extra.traffic.left), nearRight: !!(extra.traffic && extra.traffic.right),
             belts: extra.belts, parking: extra.parking, lateral: lateral || null
-        };
+        });
     }
 }
 module.exports = { Cockpit, setting, cycle };

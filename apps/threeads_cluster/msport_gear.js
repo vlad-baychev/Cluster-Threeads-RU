@@ -28,39 +28,148 @@ function decode(data) {
     return null;
 }
 
-/** One notifier while M Sport runs. Only new samples can restore a cleared readout. */
-function observe(signals, mono) {
-    let proxy = null, available = false, stopped = false, value = null, at = 0;
-    function reset() { value = null; }
+// G05 DataPowerTrain2 is a separate notification group. Its numbers are
+// different from statusActualGearDrive: 8 means _4 here, G6 above.
+function selection(v) {
+    if (matches(v, 1, 'N')) return 'N';
+    if (matches(v, 2, 'R')) return 'R';
+    if (matches(v, 3, 'P')) return 'P';
+    for (let n = 1; n <= 8; n++) if (matches(v, n + 4, '_' + n)) return 'D' + n;
+    return null;
+}
+
+function close(p) {
+    if (p && p.shutdown) Promise.resolve().then(() => p.shutdown()).catch(() => {});
+}
+
+const RETRY_MS = 2000, MAX_RETRY_MS = 60000;
+function retry(x, now) {
+    x.next = now + x.delay;
+    x.delay = Math.min(MAX_RETRY_MS, 2 * x.delay);
+}
+
+/** Both G05 fields are notify-only. One proxy, one freshness clock per
+ * notifier. Only an event can restore a blank indication, never a timer.
+ */
+function observe(signals, mono, withSelection) {
+    const actual = { field: 'statusGearboxDrive' }, other = { field: 'DataPowerTrain2' };
+    const fields = withSelection ? [other, actual] : [actual];
+    const connection = { next: 0, delay: RETRY_MS };
+    let active = null, stopped = false, shown = null, state = 'waiting';
+    function reset() {
+        actual.sample = other.sample = shown = null;
+        state = 'waiting';
+    }
     function stop() {
         stopped = true;
         reset();
-        const p = proxy;
-        proxy = null;
-        if (p && p.shutdown) Promise.resolve().then(() => p.shutdown()).catch(() => {});
+        const s = active;
+        active = null;
+        if (s) close(s.proxy);
+    }
+    function fail(s) {
+        if (active !== s) return;
+        active = null;
+        reset();
+        close(s.proxy);
+        retry(connection, mono());
+    }
+    function fresh(row, now) {
+        return row && now >= row.at && now - row.at < TTL_MS;
+    }
+    function receive(field, data) {
+        const now = mono();
+        if (!Number.isFinite(now)) return reset();
+        const raw = field === other && data && data.statusGearSelectionDrive;
+        const value = field === actual ? decode(data) : selection(raw);
+        const row = { value, at: now, np: matches(raw, 4, 'NP') };
+        field.sample = row;
+        const peer = (field === actual ? other : actual).sample;
+        shown = null;
+        state = 'invalid';
+        if (fresh(peer, now)) {
+            const conflict = (value && peer.value && value !== peer.value) ||
+                ((row.np || peer.np) && /^[DR]/.test(value || peer.value || ''));
+            if (conflict) {
+                peer.confirmed = false;
+                state = 'conflict';
+                return;
+            }
+        }
+        // Never promote a previously contradicted value on a bad packet.
+        // An unavailable channel may not suppress a valid independent one.
+        if (value) shown = row;
+        else if (fresh(peer, now) && peer.value && peer.confirmed) shown = peer;
+        if (shown) {
+            shown.confirmed = true;
+            state = shown === actual.sample ? 'actual' : 'selection';
+        }
+    }
+    async function listen(s, field) {
+        const token = field.token = {};
+        try {
+            // A synchronous error on the first field must not close the
+            // proxy before the other listener has claimed its token.
+            await Promise.resolve();
+            if (active !== s || field.token !== token) return;
+            await signals.on(s.proxy, field.field, data => {
+                if (active !== s || field.token !== token) return;
+                // Some MGUs deliver events before any availability callback.
+                // An explicit disconnect still blocks every notifier.
+                if (withSelection && s.ready && s.available === undefined) s.available = true;
+                if (s.available) receive(field, data);
+            });
+            if (active !== s || field.token !== token) return;
+            field.delay = connection.delay = RETRY_MS;
+        } catch (e) {
+            if (active !== s || field.token !== token) return;
+            field.token = null;
+            if (shown && shown === field.sample) reset();
+            field.sample = null;
+            retry(field, mono());
+            if (!fields.some(f => f.token)) fail(s);
+        }
+    }
+    async function connect() {
+        const s = active = { available: undefined, ready: false };
+        try {
+            const p = await signals.proxy(IFACE, '1');
+            if (active !== s) return close(p);
+            s.proxy = p;
+            await signals.onAvailable(p, yes => {
+                if (active !== s) return;
+                s.available = yes === true;
+                if (!s.available) reset();
+            });
+            if (active !== s) return;
+            s.ready = true;
+            fields.forEach(f => { f.delay = RETRY_MS; listen(s, f); });
+        } catch (e) { fail(s); }
+    }
+    function status() {
+        if (!active || !active.available) return 'down';
+        if (shown && !fresh(shown, mono())) {
+            reset();
+            state = 'stale';
+        }
+        return state;
     }
     function current() {
-        if (value === null) return null;
+        if (stopped) return null;
         const now = mono();
-        if (!Number.isFinite(now) || now < at || now - at >= TTL_MS) reset();
-        return value;
-    }
-    async function subscribe() {
-        proxy = await signals.proxy(IFACE, '1');
-        if (stopped) return stop();
-        await signals.onAvailable(proxy, (yes) => {
-            available = !stopped && yes === true;
-            if (!available) reset();
+        if (!active) {
+            if (now >= connection.next) connect();
+            return null;
+        }
+        // Retry only failed fields while the other subscription stays live.
+        if (active.ready) fields.forEach(f => {
+            if (!f.token && now >= f.next) listen(active, f);
         });
-        if (stopped) return;
-        await signals.on(proxy, 'statusGearboxDrive', (v) => {
-            if (!available || stopped) return;
-            at = mono();
-            value = Number.isFinite(at) ? decode(v) : null;
-        });
+        status();
+        return shown && shown.value;
     }
-    subscribe().catch(stop);
-    return { current, reset, stop };
+    connect();
+    return { current, status, reset, stop };
 }
 
 module.exports = { observe, decode, TTL_MS };

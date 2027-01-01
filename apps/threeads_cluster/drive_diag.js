@@ -18,6 +18,7 @@ function snapshot(read) {
         counts[k] = Number.isSafeInteger(src[k]) && src[k] >= 0 ? src[k] : 0;
     }));
     return { enabled: data.enabled === true, counts,
+        lim: Number.isInteger(data.limRaw) && data.limRaw > 0 && data.limRaw < 65535 ? data.limRaw : null,
         raw: Number.isInteger(data.speedRaw) && data.speedRaw >= 0 && data.speedRaw < 65535 ? data.speedRaw : '—' };
 }
 
@@ -27,7 +28,9 @@ function report(read) {
     return Object.keys(counts).map(k => k + '=' + counts[k]).join('\n');
 }
 
-function raw(s) { return 'Круиз · последний код BMW   ' + s.raw; }
+function raw(s) {
+    return s.lim ? 'LIM · последний код BMW   ' + s.lim : 'Круиз · последний код BMW   ' + s.raw;
+}
 
 function native(read) {
     const s = snapshot(read), n = s.counts;

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const W = require('./nav_wire');
+const PanelDiag = require('./panel_diag');
 
 const tri = (x) => x === true ? 1 : x === false ? 0 : -1;
 const dim = (x) => Number.isInteger(x) && x >= 0 && x <= 4096 ? x : 0;
@@ -95,6 +96,7 @@ class Session {
         this.now = opts.now || Date.now;
         this.mono = opts.mono || (() => process.uptime() * 1000);
         this.sample = opts.sample;
+        this.panelSample = opts.panelSample;
         this.projected = opts.projected || (() => -1);
         this.endpoint = opts.endpoint || endpoint;
         this.file = opts.dataDir && path.join(opts.dataDir, W.FILE);
@@ -116,6 +118,8 @@ class Session {
         W.COUNTS.forEach((k) => { counts[k] = 0; });
         this.r = { v: 2, build: '0.22.25', code: crypto.randomBytes(6).toString('hex'), sec: 0,
             counts: counts, current: null, lastRoute: null };
+        // Local QR only. Never put panel observations in the transmitter's report.
+        this.panel = this.panelSample ? new PanelDiag() : null;
         this.running = true;
         this.deliveredSec = null;
         this.remote = send;
@@ -179,6 +183,7 @@ class Session {
             if (s.source === 'dart') c.sourceDart++;
             ['shown', 'distance', 'eta', 'mapOpen'].forEach((k) => { if (s[k]) r.counts[k]++; });
             if (!W.valid(r)) throw new Error('schema');
+            if (this.panel) this.panel.sample(this.panelSample(), this.mono());
             if (!this.remote) return;
             if (sec >= this.next) {
                 this.next = sec + 15;
@@ -246,7 +251,7 @@ class Session {
             'samples ' + W.SAMPLES.map((k) => r.counts[k]).join(','),
             'service ' + W.TRI.map((k) => s[k]).join(',') + ' ' + s.provider + ' ' + s.source,
             'flags ' + W.FLAGS.map((k) => Number(s[k])).join(''),
-            'map ' + s.size + ' ' + W.GEOMETRY.map((k) => s[k]).join(',')].join('\n');
+            'map ' + s.size + ' ' + W.GEOMETRY.map((k) => s[k]).join(',')].join('\n') + (this.panel ? '\n' + this.panel.text() : '');
     }
 }
 module.exports = { Session, capture, reason };

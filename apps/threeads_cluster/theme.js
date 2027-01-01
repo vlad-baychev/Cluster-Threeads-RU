@@ -105,6 +105,7 @@ class Theme extends EventEmitter {
         this.shown = {};
         this.pending = null;
         this.lastSend = 0;
+        this.lastSpeedSend = 0;
     }
 
     build() {
@@ -1442,7 +1443,7 @@ class Theme extends EventEmitter {
             this._shape();
             this.emit('window', want);
         }
-        if (this.pending && this.now() - this.lastSend >= 1000 / MAX_HZ) this._flush();
+        if (this.pending) this._flush(true);
         this._clock();
         this._volTick();
         this._mediaVis();
@@ -1459,10 +1460,11 @@ class Theme extends EventEmitter {
      * The numeric readouts use MAX_HZ. Classic moves the hand independently
      * on each actual RPM sample, never on a speed event carrying cached RPM.
      */
-    setValues(speed, rpm, speedOnly) {
+    setValues(speed, rpm, speedOnly, cachedSpeed) {
         if (this.fixed && !speedOnly) this.scene.setRpm(this, rpm);
-        this.pending = { speed: U.speed(speed, this.u), rpm: rpm };
-        if (this.now() - this.lastSend >= 1000 / MAX_HZ) this._flush();
+        const queued = this.pending && !this.pending.speedDone;
+        this.pending = { speed: U.speed(speed, this.u), rpm: rpm, speedDone: !!cachedSpeed && !queued };
+        this._flush(true);
     }
 
     setGear(text) {
@@ -1473,17 +1475,26 @@ class Theme extends EventEmitter {
         if (this.fixed) this.scene.setRpm(this, null);
     }
 
-    _flush() {
-        const p = this.pending;
-        this.pending = null;
-        this.lastSend = this.now();
+    _flush(timed) {
+        const p = this.pending, now = this.now();
         if (this.fixed) {
             if (this.quarantine || !Number.isFinite(p.speed) || p.speed < 0) p.speed = null;
             if (this.quarantine || !Number.isFinite(p.rpm) || p.rpm < 0) p.rpm = null;
-            if (this.classic) this.scene.update(this, 'speed', p.speed);
         }
-        this._gauge('speed', p.speed);
-        this._gauge('rpm', p.rpm);
+        // An RPM packet repeats the last road speed. It should not restart
+        // the speed limiter and delay the next digit by another 100 ms.
+        if (!p.speedDone && (!timed || now - this.lastSpeedSend >= 1000 / MAX_HZ)) {
+            this.lastSpeedSend = now;
+            if (this.classic) this.scene.update(this, 'speed', p.speed);
+            this._gauge('speed', p.speed);
+            p.speedDone = true;
+        }
+        if (!p.rpmDone && (!timed || now - this.lastSend >= 1000 / MAX_HZ)) {
+            this.lastSend = now;
+            this._gauge('rpm', p.rpm);
+            p.rpmDone = true;
+        }
+        if (p.speedDone && p.rpmDone) this.pending = null;
     }
 
     /** What gauge k shows for the value: { txt, frac, known }. */
@@ -1558,7 +1569,7 @@ class Theme extends EventEmitter {
         }
     }
 
-    /** A separate speed-limit badge above the existing warning sign. */
+    /** Keep the speed limit separate from hazard warnings and the LIM setpoint. */
     setCameraLimit(value, source) {
         const fromBMW = source === 'sli' || source === 'dass';
         const n = this.u.speed === 'km/h' && !this.quarantine && Number.isInteger(value) &&
@@ -1568,14 +1579,16 @@ class Theme extends EventEmitter {
         if (ref) this.cr.set(ref, { visible: false });
         this.cameraLimit = null;
         if (!n) return;
+        const pos = this.msport ? this.scene.limits[fromBMW ? 'bmw' : 'camera'] : null;
         if (!ref) {
-            ref = this.cr.image({ target: 'panel', klass: 'overlay', z: 6, x: this.msport ? 1645 : this.fixed ? 1133 : 1458, y: this.msport ? 254 : this.fixed ? 350 : 148,
+            ref = this.cr.image({ target: 'panel', klass: 'overlay', z: 6, x: pos ? pos.x : this.fixed ? 1133 : 1458, y: pos ? pos.y : this.fixed ? 350 : 148,
                 w: this.fixed ? 76 : 120, h: this.fixed ? 82 : 130, iw: 240, ih: 260, sampling: 'bilinear', visible: false });
             if (!ref) return;
             this.refs.cameraLimit = ref;
         }
         if (!this.cr.pixels(ref, null, this.art.cameraSign(n, this.lang === 'ru', source))) return;
-        this.cr.set(ref, { visible: true });
+        // The same layer is reused when the source changes, even for equal numbers.
+        this.cr.set(ref, pos ? { visible: true, x: pos.x, y: pos.y } : { visible: true });
         this.limitSource = source;
         this.cameraLimit = n;
     }

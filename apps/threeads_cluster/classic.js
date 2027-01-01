@@ -548,10 +548,13 @@ function auxiliary(th,key,n) {
 }
 function media(th) {
     const m=th.classicTrack;
-    const show=m && m.show && m.title && !th.warnIn && !(th.bcState && th.bcState.mode);
+    const mode=th.bcState && th.bcState.mode;
+    // In M Sport the BC cards have their own area. Keep the explicit empty
+    // page and the priority of BMW warnings in the lower strip.
+    const show=m && m.show && m.title && !th.warnIn && (!mode || (th.msport && mode!==3));
     if(!th.refs.track && (!show || !th._fonts())) return;
     const f=th.fonts.small, h=f.px(29);
-    const txt=show?T.fit(T.clean([m.title,m.artist].filter(Boolean).join('  ·  ')),472,x=>f.width(x,29)):'';
+    const txt=show?T.fit(T.clean([m.song || m.title,m.artist].filter(Boolean).join('  ·  ')),472,x=>f.width(x,29)):'';
     if(txt===th.trackShown) return;
     if(!th.refs.track) th.refs.track=th.cr.text({target:'panel',klass:'overlay',z:2,x:76,y:664,w:478,h,
         font:th._fonts().small,size:h,color:[.86,.89,.95,1],align:'left',max:48,visible:false,text:''});

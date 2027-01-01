@@ -7,23 +7,26 @@ const S = require('./shaders');
 const baked = require('./msport_art');
 const zlib = require('zlib');
 const sign = {x:1644,y:152,w:80,h:80};
+// Centre the confirmed BMW speed limit under the full speed box, below
+// even three digits and above the red trim. Camera observations stay right.
+const limits = {bmw:{x:910,y:410}, camera:{x:1645,y:254}};
 const assist = {x:224,y:77,w:152,h:47};
 const boxes = {
-    cruise:[387,81,181,39], next:[1742,149,66,100],
+    cruise:[385,77,222,47], next:[1742,149,66,100],
     side:[205,605,196,36], ban:[sign.x,sign.y,sign.w,sign.h], bc:[280,216,324,318]
 };
 function layout(base) {
     const v = Classic.layout(base), g = v.gauges.speed;
     v.name = 'M Sport';
-    v.map = {x:52,y:138,w:816,h:480,r:0,vig:0,crop:{src_x:136,src_y:0,src_w:816,src_h:480}};
-    g.box = {x:748,y:426,w:356,h:90};
-    g.num = {x:748,y:426,w:273,h:78,align:1};
-    g.label = {x:1029,y:465,w:76,h:32,text:'km/h',align:'center',color:'#c3ddff'};
-    g.idle = Object.assign({},g.idle,{x:808,y:434,w:233,em:37});
+    v.map = {x:8,y:138,w:864,h:480,r:0,vig:0,crop:{src_x:168,src_y:0,src_w:864,src_h:480}};
+    g.box = {x:788,y:249,w:320,h:136};
+    g.num = {x:788,y:249,w:320,h:92,align:.5};
+    g.label = {x:902,y:349,w:92,h:34,text:'km/h',align:'center',color:'#c3ddff'};
+    g.idle = Object.assign({},g.idle,{x:813,y:288,w:270,em:37});
     v.clock = Object.assign({},v.clock,{right:706,y:74});
     v.temps.ext = Object.assign({},v.temps.ext,{right:1312,y:74});
-    v.turn = {x:202,y:187,w:490,h:84};
-    v.shade = {x:70,y:146,w:707,h:235,a:.9,withCard:true};
+    v.turn = {x:118,y:187,w:490,h:84};
+    v.shade = {x:18,y:146,w:739,h:235,a:.9,withCard:true};
     v.bc.card.x=280; v.bc.card.y=216;
     v.bc.car.x-=518; v.bc.car.y-=33;
     return v;
@@ -73,7 +76,8 @@ void main(){
         float mark=rise-level*192.0;
         float a=smoothstep(-1.,1.,rail)*(1.0-smoothstep(-.5,.5,mark));
         float tip=smoothstep(-6.,-4.,min(xx,24.0-xx))*(1.0-smoothstep(2.,3.,abs(mark)));
-        gl_FragColor=vec4(mix(vec3(.94,.97,1.),vec3(1.,.06,.15),tip),max(a,tip)*step(0.,level));
+        vec3 cursor=x<440.0?vec3(.17,.70,1.):vec3(1.,.06,.15);
+        gl_FragColor=vec4(mix(vec3(.94,.97,1.),cursor,tip),max(a,tip)*step(0.,level));
     }
 }`;
 // Same coordinates and transfer function in the desktop compositor.
@@ -92,13 +96,17 @@ function sample(u) {
         const level=u.u_aux[x<440?0:1], xx=x<440?x-338:x-530;
         const rail=Math.min(xx,24-xx,rise,192-rise), d=rise-level*192;
         const tip=smooth(-6,-4,Math.min(xx,24-xx))*(1-smooth(2,3,Math.abs(d)));
-        return [.94+.06*tip,.97-.91*tip,1-.85*tip,level<0?0:Math.max(smooth(-1,1,rail)*(1-smooth(-.5,.5,d)),tip)];
+        const alpha=level<0?0:Math.max(smooth(-1,1,rail)*(1-smooth(-.5,.5,d)),tip);
+        return x<440?[.94-.77*tip,.97-.27*tip,1,alpha]:[.94+.06*tip,.97-.91*tip,1-.85*tip,alpha];
     };
 }
+// Display scale for oil temperature in degrees Celsius, not warning thresholds.
+const oilScale = [50,105,160];
+function oilLevel(value) { return (value-oilScale[0])/(oilScale[2]-oilScale[0]); }
 function auxiliary(th,key,value) {
     const s=th.sport, oil=key==='rpm';
     const ok=Number.isFinite(value)&&(oil?value>=-40&&value<=200:value>=0&&value<=100);
-    const normalized=ok?Math.max(0,Math.min(1,oil?(value-50)/80:value/100)):-1;
+    const normalized=ok?Math.max(0,Math.min(1,oil?oilLevel(value):value/100)):-1;
     if (s.aux[oil?0:1]===normalized) return;
     s.aux[oil?0:1]=normalized;
     th.cr.uniform(s.ref,'u_aux',s.aux.slice());
@@ -208,7 +216,7 @@ function build(th) {
     s.glass=bg; s.mapVisible=false;
     // The full-resolution rim masks the video corners. It ends before the native BMW strip.
     const shell=decode('shell');
-    const fascia=cr.image({target:'panel',klass:'content',z:2,x:48,y:134,w:shell.w*2,h:shell.h*2,
+    const fascia=cr.image({target:'panel',klass:'content',z:2,x:0,y:134,w:shell.w*2,h:shell.h*2,
         iw:shell.w,ih:shell.h,sampling:'bilinear',fps:1});
     cr.pixels(fascia,null,shell.d);
     const cv=new th.art.Canvas(plate.w,plate.h);
@@ -218,7 +226,7 @@ function build(th) {
     tag(ru?'об/мин × 1000':'RPM × 1000',1445,73,170,22,'#f7d8df');
     for(let i=0;i<3;i++) {
         const y=575-i*96, dx=i*53.76;
-        tag(String(Math.round(U.temp(50+i*40,th.u))),1443+dx,y,56,24,i===2?'#ff5257':'#dee6f3');
+        tag(String(Math.round(U.temp(oilScale[i],th.u))),1443+dx,y,56,24,'#dee6f3');
         tag(['R','1/2','1/1'][i],1634+dx,y,56,24,i===0?'#ff5257':'#dee6f3');
     }
     tag('°'+th.u.temp,1472,350,42,23,'#d7e5fd');
@@ -236,13 +244,13 @@ function build(th) {
     const font=decode('gear');
     const asset=cr.asset({target:'panel',format:'r8',w:font.w,h:font.h,sampling:'bilinear'});
     cr.pixels(asset,null,font.d);
-    s.gearRef=cr.effect({target:'panel',klass:'overlay',z:2,x:800,y:255,w:292,h:120,fs:S.DIGITS_FS});
+    s.gearRef=cr.effect({target:'panel',klass:'overlay',z:2,x:856,y:506,w:184,h:72,fs:S.DIGITS_FS});
     s.gearAspect=font.aspect;
     cr.bind(s.gearRef,'u_font',asset);
-    cr.uniform(s.gearRef,'u_size',[292,120]);
-    cr.uniform(s.gearRef,'u_color',[1,1,1,1]);
+    cr.uniform(s.gearRef,'u_size',[184,72]);
+    cr.uniform(s.gearRef,'u_color',[.87,.93,1,1]);
     gear(th,null);
     s.trip=cr.image({target:'panel',klass:'overlay',z:1,x:191,y:232,w:464,h:272,iw:464,ih:272,fps:4,visible:false});
 }
-module.exports={layout,boxes,assist,sign,digitAtlas,build,gear,trip,auxiliary,FS,sample,setRpm,rpmStep,stopRpm,
+module.exports={layout,boxes,assist,sign,limits,oilLevel,digitAtlas,build,gear,trip,auxiliary,FS,sample,setRpm,rpmStep,stopRpm,
     turnCard:Classic.turnCard,shade:Classic.shade,media:Classic.media};

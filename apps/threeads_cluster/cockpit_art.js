@@ -53,8 +53,19 @@ function cruise(c, v, ru) {
         c.rampRect(10,64,302,3,1,['#362714',amber,'#362714']);
         return;
     }
-    const names = ru ? {active:'Активен', standby:'Ожидание', override:'Вмешательство', go:'Запрос старта', brake:'Торможение'} :
-        {active:'Active', standby:'Standby', override:'Override', go:'Start request', brake:'Braking'};
+    const names = ru ? {select:'Выбор', active:'Активен', standby:'Ожидание', override:'Вмешательство', go:'Запрос старта', brake:'Торможение'} :
+        {select:'Selection', active:'Active', standby:'Standby', override:'Override', go:'Start request', brake:'Braking'};
+    if (v.mode === 'LIM') {
+        const x = v.speed ? 75 : 161;
+        text(c, v.mode, x, 33, 32, tone);
+        text(c, names[v.state] || '', x, 56, 20, grey, 'label');
+        if (v.speed) {
+            c.line(144,12,144,56,1,'#34414e');
+            text(c, String(v.speed), 207, 50, 46, ink[v.speedTone]);
+            text(c, ru ? 'км/ч' : 'km/h', 278, 48, 21, grey, 'label');
+        }
+        return;
+    }
     text(c, v.mode, 61, 32, 29, tone);
     text(c, names[v.state] || '', 61, 55, 18, grey, 'label');
     if (v.speed) {

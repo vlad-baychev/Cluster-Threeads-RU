@@ -131,6 +131,11 @@ function engine(ctx) {
         const trip = new Trip();   // 0.20.0: the last drive, under the car picture when the engine stops
         car.onSample((d) => {
             st.speed = d.speed; st.rpm = d.rpm;
+            const newSpeed = !d.demo && car.speedSample && st.speedSample !== car.speedSample;
+            if (newSpeed) {
+                st.speedSample = car.speedSample;
+                st.speedAt = nav.mono();
+            }
             const newRpm = !d.demo && car.rpmSample && st.rpmSample !== car.rpmSample;
             if (newRpm) {
                 st.rpmSample = car.rpmSample;
@@ -141,8 +146,8 @@ function engine(ctx) {
             if (theme) {
                 if ((theme.classic || theme.msport) && !d.demo) {
                     const sample = car.rpmSample;
-                    theme.setValues(d.speed, sample ? sample.value : null, !!sample && !newRpm);
-                } else theme.setValues(d.speed, d.rpm);
+                    theme.setValues(d.speed, sample ? sample.value : null, !!sample && !newRpm, !!newRpm && !newSpeed);
+                } else theme.setValues(d.speed, d.rpm, false, !!newRpm && !newSpeed);
             }
         }, resetGear);
 
@@ -199,6 +204,12 @@ function engine(ctx) {
             } catch (e) { log.info('Android Auto fields: ' + String(e && e.message || e).slice(0, 120)); }
         }
         const reports = new NavReport.Session({ dataDir: ctx.dataDir, mono: nav.mono,
+            panelSample: () => ({
+                source: media.metadata.source, theme, mode: settings.get('cameraLimit'),
+                metric: metric(), display: display.session, dass: bmw.session,
+                gear: gear && gear.status(), cockpit, lim: limDass.status(),
+                wheelSource: lateral.summary && lateral.summary.mode
+            }),
             projected: () => directions.projectedAvailable(),
             sample: () => NavReport.capture(st, theme, directions.health(), directions.routing(), carplayOn, settings.get('demo') === 'on') });
         const directions = nav.start(ctx, log, { wanted: () => st.on || hudOn(),
@@ -351,16 +362,14 @@ function engine(ctx) {
         }, log, { pollMs: 10000 })).catch((e) => log.warn('consumption: ' + e));
 
         // 0.8.18: now playing (the iDrive texts), progress, volume; the cover from a file (coverTick)
-        const media = { preset: null, seen: {}, seenN: 0, menu: null, player: null, title: null, trackAt: Date.now(), first: true, key: '', img: null, fails: 0 };
-        function mediaMeta() {
-            const m = M.metaOf(media.menu, media.player);
+        const media = { preset: null, seen: {}, seenN: 0, metadata: M.createMetadata(), title: null, trackAt: Date.now(), first: true, key: '', img: null, fails: 0 };
+        function mediaMeta(source, value) {
+            const m = media.metadata.update(source, value);
             if (m.title !== media.title) {
                 const was = media.title;
                 media.title = m.title;
                 media.trackAt = Date.now();
-                log.info('media: ' + (m.show ? (m.radio ? 'radio ' : '') + m.title.slice(0, 60) : 'nothing'));
-                // 0.8.25: for radio, also the raw lines (the station name may come on any of them)
-                if (m.radio) log.info('media radio: ' + ['firstLineText', 'secondLineText', 'thirdLineText'].map((k) => k[0] + '=' + JSON.stringify(String((media.menu || {})[k] || '').slice(0, 40))).join(' '));
+                log.info('media source: ' + media.metadata.source);
                 media.seen = {}; media.seenN = 0;
                 // new track: drop the old cover until its own arrives (the first one, at startup, is taken anyway)
                 if (was !== null && (media.img || media.logo)) { media.img = null; media.logo = null; if (theme) theme.setCover(null); }
@@ -384,8 +393,8 @@ function engine(ctx) {
             if (theme) theme.setMedia(m);
         }
         Promise.resolve().then(() => ctx.signals.watch(MEDIA, 'HMI_CID', {
-            mainMenuMetadata: (v) => { media.menu = v; mediaMeta(); },
-            playerMetadata: (v) => { media.player = v; mediaMeta(); },
+            mainMenuMetadata: (v) => mediaMeta('menu', v),
+            playerMetadata: (v) => mediaMeta('player', v),
             trackProgress: (v) => { st.progress = M.progressOf(v); if (theme) theme.setProgress(st.progress); },
         }, log)).catch((e) => log.warn('media: ' + e));
         Promise.resolve().then(() => ctx.signals.watch(AUDIO_CMD, '1', {
@@ -653,7 +662,7 @@ function engine(ctx) {
             standstill = states;
             // Threeads and Classic keep BMW's own gear display. Only M Sport listens.
             if (theme.msport) {
-                const current = require('./msport_gear').observe(ctx.signals, nav.mono);
+                const current = require('./msport_gear').observe(ctx.signals, nav.mono, true);
                 gear = current;
                 const clear = () => { if (gear === current) resetGear(); };
                 cr.on('disconnected', clear);
@@ -683,8 +692,9 @@ function engine(ctx) {
                 if (inactive) states.reset();
                 theme.setStandstill(states.current());
                 if (gear) {
-                    if (inactive || car.demoActive || settings.get('demo') === 'on') resetGear();
-                    else theme.setGear(gear.current());
+                    // The gear has its own bitmap atlas and does not depend on the text renderer.
+                    if (drive === false || st.quarantine || car.demoActive || settings.get('demo') === 'on') resetGear();
+                    else if (st.ready) theme.setGear(gear.current());
                 }
                 trip.ready(drive, Date.now());
                 if (drive === false) theme.setTrip(trip.last ? { km: trip.last.km, min: trip.last.min, cons: st.consAvg } : null);
@@ -787,11 +797,21 @@ function engine(ctx) {
         const bmw = new BmwLimit(ctx.signals, nav.mono, refresh);
         const display = new BmwLimit(ctx.signals, nav.mono, refresh, (event, kind) => {
             if (kind && lights.active()) lights.display(kind, event);
+            if (reports.running && reports.panel && kind && !car.demoActive && settings.get('demo') !== 'on') {
+                const valid = car.speedSample && car.speedSample === st.speedSample;
+                reports.panel.compare(kind, event, valid ? car.speedSample.value : null, nav.mono() - st.speedAt);
+            }
             cockpit.read(event);
-            return Lateral.display(event);
+            // Distinguish a missing field from an explicit OFF or a malformed
+            // wheel snapshot. Only the missing field can trigger auto fallback.
+            return Lateral.display(event) || (event && event.trafficJamAssist !== undefined ? {} : null);
         });
         const lateral = new Lateral.Monitor(ctx.signals, nav.mono);
+        const limDass = new (require('./lim_dass').Monitor)(ctx.signals, nav.mono);
+        let missingWheelSince = null;
         function stopIndicators() {
+            missingWheelSince = null;
+            limDass.stop();
             bmw.stop();
             if (!lights.active()) display.stop();
             lateral.stop();
@@ -806,16 +826,33 @@ function engine(ctx) {
         function refreshLimit(drive) {
             const active = drive !== false && theme && st.ready && !st.quarantine;
             const mode = active && metric() ? settings.get('cameraLimit') : 'off';
-            const assist = active ? settings.get('lateral') : 'off';
-            const expanded = cockpit.enable(active ? settings.get('driverInfo') : 'off', metric());
+            // M Sport has a dedicated strip. The general preferences remain
+            // untouched when switching themes. Respect diagnostics-only mode.
+            const info = active ? settings.get('driverInfo') : 'off';
+            const liveSport = !!(active && theme.msport && !car.demoActive && settings.get('demo') !== 'on');
+            const top = liveSport && settings.get('msportBar') === 'bmw' && info !== 'report';
+            let assist = active ? settings.get('lateral') : 'off';
+            const autoWheel = top && assist === 'off';
+            if (autoWheel) assist = 'display';
+            const expanded = cockpit.enable(top && info === 'off' ? 'strip' : info, metric());
             const dass = bmw.sync(mode === 'dass' ? 'dass' : 'off');
             const recording = lights.active();
-            const sli = display.sync(expanded || mode === 'sli' || assist === 'display' || recording ? 'sli' : 'off');
+            const comparing = active && reports.running && !car.demoActive && settings.get('demo') !== 'on';
+            const sli = display.sync(expanded || mode === 'sli' || assist === 'display' || recording || comparing ? 'sli' : 'off');
             if (recording) lights.displayLink(display.link());
             const current = mode === 'sli' ? sli : mode === 'dass' ? dass : null;
             const shared = display.displaySnapshot();
+            // Avoid repeatedly opening proxies for short gaps. Explicit BMW
+            // steering data always takes back the whole indicator at once.
+            if (!autoWheel || (shared && shared.value)) missingWheelSince = null;
+            else {
+                const now = nav.mono();
+                if (missingWheelSince === null || now < missingWheelSince) missingWheelSince = now;
+                if (now - missingWheelSince >= Lateral.TTL) assist = 'split';
+            }
             const symbol = lateral.sync(assist, shared);
-            const view = cockpit.view(shared && shared.connected, settings.get('setSpeedScale'), symbol);
+            const fallback = limDass.sync(top || (liveSport && info === 'panel'));
+            const view = cockpit.view(shared && shared.connected, settings.get('setSpeedScale'), symbol, fallback);
             if (theme) {
                 theme.setLateral(symbol);
                 theme.setCockpit(view);

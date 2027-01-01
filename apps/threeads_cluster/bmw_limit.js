@@ -8,7 +8,10 @@ const sources = {
 };
 const STALE_MS = 3000;
 const POLL_MS = 1500;
+const READ_MS = 1000;
+const MAX_RETRY_MS = 60000;
 const eq = (v, code, name) => v === code || v === name;
+const fresh = (s, now) => Number.isFinite(s.when) && now >= s.when && now - s.when < STALE_MS;
 
 function decode(mode, event) {
     if (!event || typeof event !== 'object') return null;
@@ -86,9 +89,10 @@ class BmwLimit {
             if (s !== this.session) { close(p); return; }
             s.proxy = p;
             await this.signals.onAvailable(p, (on) => {
-                if (s !== this.session) return;
+                if (s !== this.session || s.failed) return;
                 if (!on) {
-                    s.serial++;
+                    s.pending = null;
+                    s.next = 0;
                     s.value = null;
                     s.extra = null;
                     s.when = null;
@@ -106,7 +110,10 @@ class BmwLimit {
         } catch (e) {
             if (s !== this.session) return;
             s.failed = true;
+            s.retryAt = this.now() + s.retryDelay;
             s.value = null;
+            s.extra = null;
+            s.pending = null;
             close(s.proxy);
             s.proxy = null;
             this.changed();
@@ -117,50 +124,61 @@ class BmwLimit {
         if (!s) return 'off';
         if (s.failed) return 'error';
         if (s.available === false) return 'down';
-        return s.ready && (s.available === true || s.events > 0) ? 'ok' : 'waiting';
+        return s.ready && (s.available === true || fresh(s, this.now())) ? 'ok' : 'waiting';
     }
     receive(s, event, kind) {
         if (s.failed) return;
-        s.serial++;
+        s.pending = null;
+        s.pollDelay = POLL_MS;
         s.events++;
         s.when = this.now();
+        s.next = s.when + POLL_MS;
         // Both views of DisplayDataServer2 share the same subscription and late-read guard.
         if (s.mode === 'sli' && this.extractDisplay) s.extra = this.extractDisplay(event, kind);
         s.value = decode(s.mode, event);
         s.reason = s.value ? null : reason(s.mode, event);
         if (s.value) s.accepted++;
-        this.changed();
+        // A provider can send its initial value before subscribe resolves.
+        // start() refreshes once the subscription is confirmed.
+        if (s.ready) this.changed();
     }
     // When SLI only reports changes, recheck the current snapshot. A late
     // getter must never restore a sign after a withdrawal or a provider loss.
     snapshot(s, now) {
-        if (!s.ready || s.pending || s.available === false || !s.proxy || !s.proxy.getValue ||
-            (s.when != null && now - s.when < POLL_MS) || now < s.next) return;
-        s.next = now + POLL_MS;
-        const serial = s.serial, observer = this.observer;
-        s.pending = true;
+        if (!s.ready || s.available === false || !s.proxy || !s.proxy.getValue ||
+            !Number.isFinite(now) || now < s.next) return;
+        // The native timeout can outlive a provider. Retire only that read,
+        // then back off if successive calls never settle. Keep notifications live.
+        s.pollDelay = s.pending ? Math.min(MAX_RETRY_MS, s.pollDelay * 2) : POLL_MS;
+        s.next = now + s.pollDelay;
+        const token = s.pending = {}, observer = this.observer;
         Promise.resolve().then(() => {
-            if (this.session !== s || serial !== s.serial) return;
-            return s.proxy.getValue(sources.sli[1], 1000);
+            if (this.session !== s || token !== s.pending) return;
+            return s.proxy.getValue(sources.sli[1], READ_MS);
         }).then((event) => {
-            s.pending = false;
+            if (this.session !== s || token !== s.pending) return;
+            s.pending = null;
+            const age = this.now() - now;
             // A read already in flight before a local session still belongs to SLI.
-            if (this.session === s && serial === s.serial && this.now() - now < 1000)
+            if (age >= 0 && age < READ_MS)
                 this.receive(s, event, observer === this.observer ? 'get' : null);
-        }).catch(() => { s.pending = false; });
+        }).catch(() => { if (token === s.pending) s.pending = null; });
     }
     sync(mode) {
         if (this.session && mode !== this.session.mode) this.stop();
         if (mode !== 'sli' && mode !== 'dass') return null;
-        if (!this.session) {
-            this.session = { mode, serial: 0, events: 0, accepted: 0, when: null, next: 0, value: null };
+        const prev = this.session, now = this.now();
+        // Retry failed setup on a normal panel tick. A new session prevents a
+        // callback retained by the closed proxy from updating its replacement.
+        if (!prev || (prev.failed && now >= prev.retryAt)) {
+            const retryDelay = prev ? Math.min(MAX_RETRY_MS, prev.retryDelay * 2) : STALE_MS;
+            this.session = { mode, retryDelay, events: 0, accepted: 0, when: null, next: 0, value: null };
             this.start(this.session);
         }
-        const s = this.session, now = this.now();
+        const s = this.session;
         if (s.failed || s.available === false) return null;
         if (mode === 'sli') this.snapshot(s, now);
-        if (!Number.isFinite(now) || s.when == null || !Number.isFinite(s.when) ||
-            now < s.when || now - s.when >= STALE_MS) {
+        if (!fresh(s, now)) {
             s.value = null;
             s.extra = null;
         }
@@ -169,8 +187,11 @@ class BmwLimit {
     displaySnapshot() {
         const s = this.session;
         if (!s || s.mode !== 'sli') return null;
-        return { count: s.events, connected: !s.failed && s.available === true,
-            value: !s.failed && s.available === true && s.ready ? s.extra : null };
+        // Older SDKs may deliver data without the availability callback. In
+        // that case only a fresh packet can confirm the display connection.
+        const recent = fresh(s, this.now());
+        const connected = !!s.ready && !s.failed && s.available !== false && (s.available === true || recent);
+        return { count: s.events, connected, value: connected && recent ? s.extra : null };
     }
     status(ru) {
         const s = this.session;
@@ -178,9 +199,9 @@ class BmwLimit {
         const name = 'BMW ' + s.mode.toUpperCase() + ' · ';
         const count = s.events + ' / ' + s.accepted;
         if (s.failed || s.available === false) return name + (ru ? 'нет связи' : 'unavailable') + ' · ' + count;
-        const detail = s.value ? s.value + (ru ? ' км/ч' : ' km/h') :
-            !s.events ? (ru ? 'ждём сигнал' : 'waiting') :
-            s.when == null || this.now() - s.when >= STALE_MS ? (ru ? 'нет обновлений' : 'stale') :
+        const detail = !s.events ? (ru ? 'ждём сигнал' : 'waiting') :
+            !fresh(s, this.now()) ? (ru ? 'нет обновлений' : 'stale') :
+            s.value ? s.value + (ru ? ' км/ч' : ' km/h') :
                 (reasons[s.reason] || reasons.none)[ru ? 0 : 1];
         return name + detail + ' · ' + count;
     }

@@ -53,9 +53,16 @@ function decode(data, metric) {
     const f = record(data);
     const id = code(f.ldmIconId, ICONS), status = code(f.ldmIconState, STATES);
     const valid = id > 0 && status > 0 && !(status === 7 && id !== 1);
-    const mode = valid ? MODES[id] : null;
+    const assist = record(f.assistData);
+    // A cursor in the open IC menu is not evidence that the limiter is active.
+    const selecting = id === 0 && status === 0 &&
+        code(record(f.assistModeDisplay).assistModeDisplayStatusIC, ['MENU_NOT_DISPLAYED', 'MENU_DISPLAYED_FULLY']) === 1 &&
+        code(assist.ldmAssistCursorPos, ['OFF', 'MODE_1_SLD']) === 1 &&
+        code(assist.ldmAssistSymbolSLD, ['OFF', 'GREEN', 'GREY', 'WHITE']) > 0 &&
+        (assist.ldmAssistText === 5 || assist.ldmAssistText === '5' || assist.ldmAssistText === 'GESCHWINDIGKETSBEGRENZER_SLD');
+    const mode = valid ? MODES[id] : selecting ? 'LIM' : null;
     // Keep an explicit takeover request; do not promote degraded DCC to active.
-    const state = !valid ? null : id === 4 && status !== 6 ? 'warning' : STATUS[status];
+    const state = selecting ? 'select' : !valid ? null : id === 4 && status !== 6 ? 'warning' : STATUS[status];
     const target = mode === 'ACC' ? id === 6 : null;
     const gap = code(f.ldmAccBars, GAPS);
     const bars = mode === 'ACC' && gap > 0 ? gap : null;
@@ -67,9 +74,10 @@ function decode(data, metric) {
     const speedRaw = valid && colour > 0 && Number.isInteger(raw) && raw > 0 && raw < 65535 ? raw : null;
     const speedTone = speedRaw === null ? null : colour === 1 && state === 'active' ? 'green' : 'grey';
     const unit = record(f.speed).unitFirstSpeed;
+    const assistUnit = code(assist.ldmAssistUnit, SPEED_UNIT), first = code(unit, SPEED_UNIT);
     const speedMetric = speedRaw !== null && metric === true &&
-        code(record(f.assistData).ldmAssistUnit, SPEED_UNIT) === 1 &&
-        (unit === undefined || code(unit, SPEED_UNIT) === 1);
+        ((assistUnit === 1 && (unit === undefined || first === 1)) ||
+         (mode === 'LIM' && assistUnit === 0 && first === 1));
 
     const jam = record(f.trafficJamAssist);
     const arrowLeft = arrow(jam.arrowLeft, jam), arrowRight = arrow(jam.arrowRight, jam);

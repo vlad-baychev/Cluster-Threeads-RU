@@ -5,6 +5,7 @@
 const BASE = 'de.bmw.dass.driverassistanceapplications.DisplayDriverAssistanceLateral';
 const FIELDS = { split: ['displaySteeringWheel', 'displayLaneMarkings'], combined: ['driverAssistanceDisplayLateral'] };
 const TTL = 2000;
+const MAX_RETRY_MS = 60000;
 const WHEEL = ['OFF', 'ACTIVE_GREEN', 'STAND_BY_GREY', 'YELLOW', 'RED', 'YELLOW_DEGRADED_BLINKING', 'RED_DEGRADED_BLINKING'];
 const LINE = ['OFF', 'ACTIVE_LINE_GREEN', 'STANDBY_LINE_GREY', 'SEARCH_PHASE_LINE_GREY'];
 const COLOR = ['DISPLAY_NON_AVAILABILITY', 'DISPLAY_ACTIVE_GUIDING', 'DISPLAY_REDUCED_AVAILABILITY', 'DISPLAY_WARNING'];
@@ -87,7 +88,7 @@ class Monitor {
             if (s !== this.session) { close(p); return; }
             s.proxy = p;
             await this.signals.onAvailable(p, (on) => {
-                if (s !== this.session) return;
+                if (s !== this.session || s.failed) return;
                 s.available = on === true;
                 if (!s.available) s.steering = s.lines = null;
             });
@@ -105,6 +106,7 @@ class Monitor {
         } catch (e) {
             if (s !== this.session) return;
             s.failed = true;
+            s.retryAt = this.now() + s.retryDelay;
             s.steering = s.lines = null;
             close(s.proxy);
             s.proxy = null;
@@ -118,11 +120,15 @@ class Monitor {
             return this.show(mode, shared.connected, shared.count, shared.connected ? shared.value : null);
         }
         if (mode !== 'combined' && mode !== 'split') return null;
-        if (!this.session) {
-            this.session = { mode, count: 0 };
+        const prev = this.session, now = this.now();
+        // A failed subscription must not disable the wheel for the whole
+        // drive. Keep only the new proxy's callbacks and availability state.
+        if (!prev || (prev.failed && now >= prev.retryAt)) {
+            const retryDelay = prev ? Math.min(MAX_RETRY_MS, prev.retryDelay * 2) : TTL;
+            this.session = { mode, count: 0, retryDelay };
             this.start(this.session);
         }
-        const s = this.session, now = this.now();
+        const s = this.session;
         for (const k of ['steering', 'lines']) {
             if (!s[k]) continue;
             const age = now - s[k].at;

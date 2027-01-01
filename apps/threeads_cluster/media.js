@@ -14,22 +14,20 @@
 const COVERS = '/var/cache/mediaramdisk/covers';
 const T = require('./turn');
 
-const str = (o, k) => (o && typeof o === 'object' && o[k] !== undefined && o[k] !== null ? String(o[k]) : '');
+const str = (o, k) => (o && typeof o[k] === 'string' ? o[k] : '');
+const isCode = (v, name, n) => v === name || v === n || v === String(n);
+const noDevice = v => /^(?:niciun dispozitiv|no device|нет (?:подключ[её]нн(?:ого|ых) )?устройства?|устройство не подключено)$/i.test(T.clean(str(v, 'secondLineText')));
+const stopped = v => v && isCode(v.uiType, 'UNDEFINED', 0);
 
-/**
- * What the card shows, from mainMenuMetadata and playerMetadata: { show, title, radio }.
- * show = false when nothing is playing (uiType UNDEFINED, "Niciun dispozitiv", no text).
- */
-function metaOf(menu, player) {
+function menuMeta(menu, player) {
     const first = T.clean(str(menu, 'firstLineText')), second = T.clean(str(menu, 'secondLineText'));
-    const ui = str(player, 'uiType');
-    const radio = ui === 'THREE_ROWS_TEXT' || /\b\d+([.,]\d+)?\s*(MHz|kHz)\b/i.test(first);
+    const radio = isCode(player && player.uiType, 'THREE_ROWS_TEXT', 2) || /\b\d+([.,]\d+)?\s*(MHz|kHz)\b/i.test(first);
     // 0.8.25: on radio the station name is the first line that isn't just the frequency (Guerilla: "94.8 MHz" on the second,
     // the name on the third); with no name, the frequency
     const third = T.clean(str(menu, 'thirdLineText')), FQ = /^\D{0,20}\d+([.,]\d+)?\s*(MHz|kHz)\s*$/i;
     const station = [second, third].filter((x) => x && !FQ.test(x))[0];
     const title = radio ? (station || second || first) : first;
-    const none = !title || ui === 'UNDEFINED' || /niciun dispozitiv|no device/i.test(second);
+    const none = !title || stopped(player) || noDevice(menu);
     // 0.8.21: the frequency ("90.8" + "MHz"), for the radio card without a logo
     const fm = radio ? /(\d+(?:[.,]\d+)?)\s*(MHz|kHz)/i.exec(first) : null;
     // 0.8.30: song and artist separately (Figma 112:2): "Artist - Song" + the artist on the second line, song + artist,
@@ -42,6 +40,84 @@ function metaOf(menu, player) {
         else if (dash > 0) { artist = first.slice(0, dash); song = first.slice(dash + 3); }
     }
     return { song: none ? '' : song.trim(), artist: artist.trim(), show: !none, title: none ? '' : title, radio: radio, freq: fm ? fm[1].replace(',', '.') : '', unit: fm ? (fm[2].toLowerCase() === 'khz' ? 'kHz' : 'MHz') : '' };
+}
+
+// G05 HmiMediaStateTypes.MetadataItemType labels each row separately.
+// Only TITLE is evidence of a song. ARTIST and ALBUM can also arrive alone.
+function playerMeta(p) {
+    if (!p || !isCode(p.uiType, 'TWO_LINES', 1)) return null;
+    let song = '', artist = '';
+    for (const row of ['firstLine', 'secondLine']) {
+        const type = p[row + 'Type'], text = T.clean(str(p, row + 'Text'));
+        if (isCode(type, 'TITLE', 3) && text) song = text;
+        if (isCode(type, 'ARTIST', 1) && text) artist = text;
+    }
+    if (!song) return null;
+    return { song, artist: song === artist ? '' : artist, show: true, title: song, radio: false, freq: '', unit: '' };
+}
+
+// Keep Int64 IDs represented as strings exact. An unspecified ID cannot
+// establish that a cached row still belongs to the active track.
+function id(v) {
+    if (Number.isSafeInteger(v)) v = String(v);
+    return typeof v === 'string' && /^-?[1-9]\d*$/.test(v) && v !== '-1' ? v : '';
+}
+function sameTrack(a, b) {
+    return !!(a && b && id(a.menuEntry) && id(a.trackId) &&
+        id(a.menuEntry) === id(b.menuEntry) && id(a.trackId) === id(b.trackId));
+}
+
+function select(menu, player) {
+    const m = menuMeta(menu, player);
+    // Keep station preset keys. A tagged title can also correct an
+    // artist-only menu line when the two packets belong to one track.
+    const p = !m.radio && !noDevice(menu) && playerMeta(player);
+    if (p && (!m.show || m.title === p.artist)) return { value: p, source: 'player' };
+    return { value: m, source: m.show ? 'menu' : 'none' };
+}
+
+/** Reconcile the two front HMI fields, which are notified separately.
+ * Store at most one pair for a proven common track. A disconnect drops both
+ * fields so the previous title cannot reappear when the source comes back.
+ */
+function createMetadata() {
+    let current = menuMeta(null, null);
+    const state = { menu: null, player: null, source: 'none', update };
+    function update(key, value) {
+        if (key !== 'menu' && key !== 'player') return current;
+        if (value && value.sink !== undefined && !isCode(value.sink, 'FRONT', 0)) return current;
+        if (!value || stopped(value) || (key === 'menu' && noDevice(value))) {
+            state.menu = state.player = null;
+        } else {
+            const other = key === 'menu' ? 'player' : 'menu';
+            // Some providers supply only the layout hint. Preserve a matching
+            // menu in that case, never cached player text.
+            const layoutOnly = key === 'player' && state.source === 'menu' &&
+                value.trackId === undefined && value.menuEntry === undefined &&
+                value.firstLineText === undefined && value.secondLineText === undefined &&
+                (current.radio ? isCode(value.uiType, 'THREE_ROWS_TEXT', 2) : isCode(value.uiType, 'TWO_LINES', 1));
+            if (!layoutOnly && !sameTrack(value, state[other])) state[other] = null;
+            state[key] = value;
+            // Some sources reuse the same IDs. Conflicting titles invalidate
+            // the older packet even if the newer title is later cleared.
+            if (state.menu && state.player) {
+                const p = playerMeta(state.player), m = menuMeta(state.menu, null);
+                if (p && m.show && (m.radio || (m.title !== p.artist && m.title !== p.song && m.song !== p.song))) {
+                    state[other] = null;
+                }
+            }
+        }
+        const selected = select(state.menu, state.player);
+        current = selected.value;
+        state.source = selected.source;
+        return current;
+    }
+    return state;
+}
+
+/** Decode a snapshot when both fields are supplied at once. */
+function metaOf(menu, player) {
+    return select(menu, player).value;
 }
 
 /** trackProgress -> { elapsed, total } in seconds (null if there's no progress). */
@@ -239,4 +315,4 @@ function gradientImg(G) {
     return { width: G.w, height: G.h, data: data };
 }
 
-module.exports = { newFiles, gradientImg, COVERS, metaOf, progressOf, fmtTime, wrap2, volumeOf, newestCover, coverPixels, roundCorners, blurBg };
+module.exports = { newFiles, gradientImg, COVERS, metaOf, createMetadata, progressOf, fmtTime, wrap2, volumeOf, newestCover, coverPixels, roundCorners, blurBg };
