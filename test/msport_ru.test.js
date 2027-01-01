@@ -14,7 +14,7 @@ const layer=id=>c.layers.get(id), uniforms=layer(s.ref).uniforms;
 const visible=id=>layer(id).opts.visible!==false;
 const rev=()=>uniforms.u_rev;
 assert.strictEqual(t.classic,false);
-assert.deepStrictEqual(t.mapHost,{target:'map',x:52,y:138,w:816,h:480,src_x:136,src_y:0,src_w:816,src_h:480,shown:true});
+assert.deepStrictEqual(t.mapHost,{target:'map',x:8,y:138,w:864,h:480,src_x:168,src_y:0,src_w:864,src_h:480,shown:true});
 assert.deepStrictEqual(layer(t.refs.bg).uniforms.u_hole2,[1190,660,260,60]);
 assert(t.v.gauges.speed.num.y>140 && layer(s.gearRef).opts.y>140);
 assert.strictEqual(t.v.gauges.rpm.max,5000);
@@ -49,6 +49,15 @@ t.setGear('P'); t.setTrip({km:19,min:17,cons:7.8}); t.setReady(false);
 assert(visible(t.tripRef)&&!visible(s.trip)&&!t.open&&!glyphs.u_fmt[0]);
 t.setReady(true); assert(!visible(t.tripRef)&&t.open&&!glyphs.u_fmt[0]);
 console.log('ok M Sport actual gear glyphs, rejected states and power cycle');
+// The wider lower corners expose the road around the driver. Check the
+// actual baked mask and the source crop, including both sides of the arrow.
+const host=t.mapHost, art=require('../apps/threeads_cluster/msport_art');
+assert(host.src_x>=0 && host.src_x+host.src_w<=1088 && host.src_w===host.w && host.src_h===host.h);
+const fascia=Array.from(c.layers.values()).find(l=>l.opts.iw===art.shell[0] && l.opts.ih===art.shell[1]);
+const alpha=(x,y)=>fascia.pixels[4*(Math.floor((y-fascia.opts.y)/2)*fascia.opts.iw+Math.floor((x-fascia.opts.x)/2))+3];
+for(const x of [70,host.x+544-host.src_x,690]) assert.strictEqual(alpha(x,520),0);
+for(const [x,y] of [[812,260],[750,448],[900,552],[12,142],[14,612]]) assert.strictEqual(alpha(x,y),255);
+console.log('ok wider M Sport 1:1 map, lower corners clear, no map behind gear, speed, BMW limit or trim');
 const advance=(speed,rpm)=>{ now+=100; t.setValues(speed,rpm); now+=225; M.rpmStep(t); };
 for(const n of [0,800,2350,4400,5000,5750,12.25,null,-1,Infinity,NaN]){
     advance(125,n);
@@ -67,8 +76,15 @@ now+=10;t.setValues(102,1000); assert.strictEqual(s.motion.from,C.rpmAt(previous
 now+=250; M.rpmStep(t); assert.deepStrictEqual(rev(),[.2,1]);
 t.clearRpm(); assert.deepStrictEqual(rev(),[0,0]);
 console.log('ok M Sport 0-5000, overrange, missing samples, no extrapolation, retarget and speed-only updates');
-t.setTemps(-4,90);t.setTank(67);assert.deepStrictEqual(uniforms.u_aux,[.5,.67]);
-t.setTemps(14,150);t.setTank(0);assert.deepStrictEqual(uniforms.u_aux,[1,0]);
+t.setTemps(-4,L.oilOf({temperatureEngineOilDrive:153}));t.setTank(67);assert.deepStrictEqual(uniforms.u_aux,[.5,.67]);
+for(const n of [50,100,105,110,130,160]){
+    t.setTemps(-4,n);assert.strictEqual(uniforms.u_aux[0],(n-50)/110);
+    const h=uniforms.u_aux[0]*192;
+    const rgba=M.sample(uniforms)(14+338+12+.56*h,492-h);
+    assert(rgba[0]<.3 && rgba[2]>.9 && rgba[3]>.95);
+}
+console.log('ok M Sport oil gauge linear 50 to 160 C with blue marker and midpoint 105 C');
+t.setTemps(14,165);t.setTank(0);assert.deepStrictEqual(uniforms.u_aux,[1,0]);
 t.setTemps(14,255);t.setTank(-5);assert.deepStrictEqual(uniforms.u_aux,[-1,-1]);
 t.setGear('D3'); advance(45,2350);t.setTemps(8,78);t.setTank(55);
 c.emit('quarantine','test');
