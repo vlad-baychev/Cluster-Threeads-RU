@@ -90,11 +90,18 @@ function createMetadata() {
             state.menu = state.player = null;
         } else {
             const other = key === 'menu' ? 'player' : 'menu';
-            // Some providers supply only the layout hint. Preserve a matching
-            // menu in that case, never cached player text.
+            // HMI_CID can send the layout with empty strings and zero
+            // identifiers after the menu. It carries no track change. Keep
+            // the front menu, never a cached player, or an identified change.
+            const compatible = field => {
+                const x = value[field], y = state.menu && state.menu[field];
+                if (x === undefined || x === 0 || x === '0') return true;
+                return field === 'menuEntry' && id(x) && id(x) === id(y);
+            };
             const layoutOnly = key === 'player' && state.source === 'menu' &&
-                value.trackId === undefined && value.menuEntry === undefined &&
-                value.firstLineText === undefined && value.secondLineText === undefined &&
+                compatible('menuEntry') && compatible('trackId') &&
+                [value.firstLineText, value.secondLineText, value.threeRowText].every(x =>
+                    x === undefined || (typeof x === 'string' && !T.clean(x))) &&
                 (current.radio ? isCode(value.uiType, 'THREE_ROWS_TEXT', 2) : isCode(value.uiType, 'TWO_LINES', 1));
             if (!layoutOnly && !sameTrack(value, state[other])) state[other] = null;
             state[key] = value;

@@ -48,6 +48,10 @@
 
 
 const STALE_MS = 3000;       // a turn or lanes older than this aren't shown
+// A text-only fallback can outlast an individual arrow only with repeated
+// progress at the same route position. Never extend the life of an arrow.
+const LABEL_MAX_MS = 10000;
+const LABEL_POSITION_M = 20; // event-to-destination distance varies slightly as the phone rounds the turn
 const NEAR_M = 1000;         // "Near turns": under this ("1 km" is not yet; lanes always)
 
 const UNITS = { KM: 'km', METER: 'm', MILE_UK: 'mi', MILE_US: 'mi', YARD: 'yd', FEET: 'ft' };
@@ -100,6 +104,10 @@ function unionOf(e) {
     return { kind: keys[0], body: e[keys[0]] };
 }
 
+function labelText(v) {
+    return typeof v === 'string' ? safeLog(v.replace(/[\r\n\t]+/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')) : '';
+}
+
 /** Only this manoeuvre's description. BMW may send the route number as text inside a shield. */
 function roadOf(b) {
     const els = b && b.description && Array.isArray(b.description.elements) ? b.description.elements : [];
@@ -107,9 +115,7 @@ function roadOf(b) {
     for (const el of els) {
         if (!isObj(el)) continue;
         if (el.spacer === 'SLASH' || el.spacer === 4) slash = true;
-        const label = typeof el.text === 'string' ? el.text : el.icon && el.icon.text;
-        if (typeof label !== 'string') continue;
-        const part = safeLog(label.replace(/[\r\n\t]+/g, ' '));
+        const part = labelText(el.text) || labelText(el.icon && el.icon.text);
         if (!part) continue;
         if (part !== previous) road += (road ? (slash ? ' / ' : ' ') : '') + part;
         previous = part;
@@ -171,7 +177,7 @@ function geomOf(b) { return enumOf('ManeuverGeometry', b.detailedGeometry); }
  * One route event (an eventsInView item, or conclusiveDart.maneuver) as Redline's object, without t / src / lanes.
  * null for kinds that aren't a manoeuvre (lane rows, points of interest, empty).
  */
-function decodeEvent(e) {
+function decodeEvent(e, identify) {
     const u = unionOf(e);
     if (!u) return null;
     const b = u.body, d = distOf(b);
@@ -217,14 +223,40 @@ function decodeEvent(e) {
         if (!b.formattedDistance) return null;
         m.kind = 'follow'; m.dir = u.kind;
     }
+    if (identify) m.labelKey = labelKey(m, b);
     return m;
+}
+
+// The same UInt64 can be decoded as a number or a decimal string. Never round
+// it for a match. The route generation scopes these IDs, which BMW can reuse.
+function exactId(v) {
+    if (Number.isSafeInteger(v) && v >= 0) return String(v);
+    if (typeof v !== 'string' || !/^(0|[1-9]\d{0,19})$/.test(v)) return '';
+    return v.length < 20 || v < '18446744073709551615' ? v : '';
+}
+function labelKey(m, b) {
+    const uid = exactId(b.uid);
+    if (!uid || uid === '0' || m.unreliable || m.dir === 'NONE' ||
+        ['turn', 'branch', 'keep', 'roundabout'].indexOf(m.kind) < 0) return '';
+    const src = b.sourceId;
+    const id = src == null ? '-' : exactId(src.simpleId && src.simpleId.id);
+    if (!id || (m.kind === 'roundabout' && !m.exit && m.exitAngle === null)) return '';
+    return [uid, id, m.kind, m.dir, m.geom, m.exit, m.exitAngle, m.side].join('|');
+}
+
+/** A sign's associated event can supply text, never an arrow or distance. */
+function signPost(v) {
+    const view = v && v.viewContent;
+    const type = view && view.type && view.type.contentType;
+    if (type !== 4 && type !== 'SIGN_POST_INFO') return undefined;
+    return decodeEvent(view.associatedEvent, true);
 }
 
 /**
  * A queryContent reply: { ok, error, events: [decoded...], raw: number of events }. ok false: an error reply or no
  * view (the turn isn't known; not the same as "no turns ahead").
  */
-function decodeEvents(reply) {
+function decodeEvents(reply, identify) {
     const out = { ok: false, error: null, events: [], raw: 0, uids: [] };
     if (!isObj(reply)) { out.error = 'no reply'; return out; }
     const err = reply.GuidanceEventListError;
@@ -234,7 +266,7 @@ function decodeEvents(reply) {
     if (!evs) { out.error = 'no view'; return out; }
     out.ok = true; out.raw = evs.length;
     evs.forEach((e) => {
-        const body = e && isObj(e.maneuver) ? e.maneuver : e, m = decodeEvent(body);
+        const body = e && isObj(e.maneuver) ? e.maneuver : e, m = decodeEvent(body, identify && !out.events.length);
         if (!m) return;
         // each event's uid (CarPlay numbers its turns 1, 2, 3...: an older turn has a smaller one), null without
         const u = unionOf(body), uid = u && u.body ? Number(u.body.uid) : NaN;
@@ -274,7 +306,7 @@ function clusterView(v, metric) {
     // This is a fixed list of display slots. A blank first slot is never
     // permission to promote the second manoeuvre to the current one.
     const first = view.eventsInView[0];
-    const m = decodeEvent(isObj(first) && isObj(first.maneuver) ? first.maneuver : first);
+    const m = decodeEvent(isObj(first) && isObj(first.maneuver) ? first.maneuver : first, true);
     return m && !m.unreliable && m.kind !== 'follow' ? m : null;
 }
 
@@ -464,8 +496,55 @@ function Tracker(metric) {
     const route = { state: null, provider: null, carplay: null, aa: null, since: null, sureSince: -Infinity, resetAt: -Infinity, sureSeen: false };
     let turn = null, turnAt = 0, dart = null, dartAt = 0, lanes = null, lanesAt = -Infinity, lastErr = null;
     let cluster = null, clusterAt = -Infinity;
+    // Keep only text, never promote a secondary event to the current turn.
+    // A blank response never changes the original caption timestamp.
+    const labels = { events: null, cluster: null, sign: null };
+    const remember = (src, m, now) => {
+        const key = m && m.labelKey;
+        if (!key || (labels[src] && labels[src].key !== key)) labels[src] = null;
+        if (key && m.road) labels[src] = { key, road: m.road, at: now, confirmed: now, left: metres(m), dtd: m.dtd };
+    };
+    const positionAgrees = (hint, m) => hint.dtd === null || m.dtd === null ||
+        Math.abs(hint.dtd - m.dtd) <= LABEL_POSITION_M;
+    const fresh = (hint, now) => now >= hint.confirmed && now - hint.confirmed <= STALE_MS && now - hint.at <= LABEL_MAX_MS;
+    // Only the primary list can confirm progress. A frozen display, repeated
+    // empty descriptions or a gap in replies alone cannot renew a label.
+    const advanceLabels = (m, now) => {
+        if (!m || !m.labelKey || m.road) {
+            labels.cluster = labels.sign = null;
+            remember('events', m, now);
+            return;
+        }
+        const left = metres(m);
+        for (const src of ['events', 'cluster', 'sign']) {
+            const hint = labels[src];
+            if (!hint) continue;
+            if (hint.key !== m.labelKey || !fresh(hint, now) || !positionAgrees(hint, m) ||
+                (hint.left !== null && left !== null && left > hint.left)) {
+                labels[src] = null;
+            } else if (left !== null && left < hint.left) {
+                hint.left = left;
+                if (hint.dtd > 0 && m.dtd > 0 && left > 0) hint.confirmed = now;
+            }
+        }
+    };
+    const withLabel = (m, fields, now) => {
+        const result = Object.assign({}, m, fields);
+        delete result.labelKey;
+        if (m.road || !m.labelKey) return result;
+        let newest = -Infinity;
+        for (const src of ['events', 'cluster', 'sign']) {
+            const hint = labels[src];
+            if (hint && hint.key === m.labelKey && hint.at > newest && fresh(hint, now) && positionAgrees(hint, m)) {
+                result.road = hint.road;
+                result.roadOrigin = src;
+                newest = hint.at;
+            }
+        }
+        return result;
+    };
     // the last readable turn (giving way counts from it), the last reply of any kind, the current turn's identity
-    let lastTurnAt = -Infinity, lastDataAt = -Infinity, turnKey = '';
+    let lastTurnAt = -Infinity, lastDataAt = -Infinity, turnKey = '', turnName = '';
     // given way for this route; when the directions were last asked for (coming back on after a pause restarts the count)
     let gaveWay = false, lastViewAt = -Infinity, resumedAt = -Infinity;
     // the guides whose turns Redline has read this drive (CAR_PLAY, ANDROID_AUTO, BMW): never given way to again
@@ -480,13 +559,17 @@ function Tracker(metric) {
         const p = route.provider && route.provider !== 'NONE' && route.provider !== 0 ? String(route.provider) : 'BMW';
         return phoneOff(p) ? 'BMW' : p;
     };
-    const keyOf = (m) => (m ? [m.kind, m.dir, m.geom, m.exit, m.exitAngle, m.road].join('|') : '');
+    const keyOf = (m) => (m ? m.labelKey || [m.kind, m.dir, m.geom, m.exit, m.exitAngle, m.road].join('|') : '');
     const seen = (m, now) => {
         if (!m) return;
         readable[guide()] = true;
         const k = keyOf(m), before = lastTurnAt;
         lastTurnAt = now;
-        if (k === turnKey) return;
+        if (k === turnKey && (!turnName || !m.road || turnName === m.road)) {
+            if (m.road) turnName = m.road;
+            return;
+        }
+        turnName = m.road;
         // a new turn (a reroute, or the last one passed): lanes from before the old turn was last confirmed were the
         // old turn's (2026-11-09 review: a reroute to a U-turn kept the old turn's lanes for 3 s)
         if (turnKey !== '' && lanesAt <= before) lanes = null;
@@ -501,22 +584,39 @@ function Tracker(metric) {
     };
     const reset = (now) => {
         turn = null; dart = null; cluster = null; lanes = null; lastErr = null;
-        turnKey = ''; route.resetAt = now;
+        labels.events = labels.cluster = labels.sign = null;
+        turnKey = ''; turnName = ''; route.resetAt = now;
     };
     const self = {
         /** A field of one of the sources (navlog.js's names): guidance / phone / carplay / androidauto; 'available'. */
         field(src, name, v, now) {
             const was = routing(), wasSure = routeSure(route), oldProvider = route.provider;
             const mismatch = phonesMismatch(route), oldGuide = guide();
+            if (src === 'sign') {
+                if (name === 'available' && v === false) labels.sign = null;
+                if (name !== 'viewContentChanged' || !was || mismatch) return;
+                const m = signPost(v);
+                if (m !== undefined) {
+                    if (metric) metric(m && m.road ? 'signText' : 'signEmpty');
+                    remember('sign', m, now);
+                }
+                return;
+            }
             if (src === 'cluster') {
-                if (name === 'available' && v === false) cluster = null;
+                if (name === 'available' && v === false) {
+                    cluster = null;
+                    labels.events = labels.cluster = null;
+                }
                 if (name !== 'viewsChanged') return;
                 if (!was || mismatch) {
                     if (metric) metric('clusterIgnored');
                     return;
                 }
                 const next = clusterView(v, metric);
-                if (next !== undefined) { cluster = next; clusterAt = now; }
+                if (next !== undefined) {
+                    cluster = next; clusterAt = now;
+                    remember('cluster', next, now);
+                }
                 if (metric) metric(next === undefined ? 'clusterOther' : next ? 'clusterDecoded' : 'clusterEmpty');
                 return;
             }
@@ -565,12 +665,16 @@ function Tracker(metric) {
          */
         events(reply, now, askedAt) {
             if (!routing() || phonesMismatch(route) || (typeof askedAt === 'number' && askedAt <= route.resetAt)) return { ok: false, error: 'from before the route changed', events: [], raw: 0, stale: true };
-            const r = decodeEvents(reply);
+            const r = decodeEvents(reply, true);
             if (!r.ok) { lastErr = r.error; return r; }
             if (metric && containsLane(reply.viewContent[0].eventsInView)) metric('laneQuery');
             lastErr = null; lastDataAt = now;
             turn = r.events[0] ? Object.assign({}, r.events[0], { then: staleThen(r.uids) ? null : thenOf(r.events[0], r.events[1]) }) : null; turnAt = now;
-            if (turn) cluster = null;
+            if (turn) {
+                delete r.events[0].labelKey;
+                cluster = null;
+            }
+            advanceLabels(turn, now);
             seen(turn, now);
             return r;
         },
@@ -583,16 +687,15 @@ function Tracker(metric) {
             // BMW's own turn is only sent when it changes (standing at the lights it doesn't): fresh while its
             // guidance is active
             const dartOk = dart && (now - dartAt <= STALE_MS || route.state === 'ACTIVE' || route.state === 2);
-            let m = turn && now - turnAt <= STALE_MS ? turn : dartOk ? dart : null;
+            const m = turn && now - turnAt <= STALE_MS ? turn : dartOk ? dart : null;
             if (!m && cluster && now - clusterAt <= STALE_MS) {
                 // Never combine a fallback event with lanes from the previous manoeuvre.
-                return Object.assign({}, cluster, { t: clusterAt, src: 'cluster', lanes: null });
+                return withLabel(cluster, { t: clusterAt, src: 'cluster', lanes: null }, now);
             }
             if (!m) return null;
             // lanes stay with their turn (the car may send them only when they change); rows: [], the route ending or
             // a new turn clear them
-            m = Object.assign({}, m, { lanes: lanes, t: m === turn ? turnAt : dartAt, src: m === turn ? 'events' : 'dart' });
-            return m;
+            return withLabel(m, { lanes: lanes, t: m === turn ? turnAt : dartAt, src: m === turn ? 'events' : 'dart' }, now);
         },
         /**
          * What the HUD does: { show: object | null, giveWay }. mode: 'off' | 'route' | 'near'.
@@ -637,6 +740,8 @@ function Tracker(metric) {
 const SOURCES = [
     { name: 'cluster', iface: 'de.bmw.infotainment.navigation.guiding.GuidanceEventList', inst: 'Main_Instance',
         fields: ['viewsChanged'] },
+    { name: 'sign', iface: 'de.bmw.infotainment.navigation.guiding.GuidanceRenderedContent', inst: 'Main_Instance',
+        fields: ['viewContentChanged'] },
     { name: 'guidance', iface: 'de.bmw.infotainment.navigation.guiding.Guidance', inst: 'Main_Instance',
         fields: ['guidanceState', 'guidingProvider', 'conclusiveDart', 'currentLaneGuiding'] },
     // where CarPlay / Android Auto hand BMW their lanes (read only; the car's catalog has a getter and a notifier)
@@ -696,7 +801,7 @@ function probe(ctx, note, tap, opts) {
                 if (f === 'projectedGuidanceActive' && connected === false && activeFlag(v)) return;
                 revision++;
             }
-            if (!stopped && (S.name !== 'cluster' || want())) tapped(S.name, f, v);
+            if (!stopped && ((S.name !== 'cluster' && S.name !== 'sign') || want())) tapped(S.name, f, v);
         }; });
         Promise.resolve().then(() => ctx.signals.watch(S.iface, S.inst, handlers, null)).then((res) => {
             if (stopped) { try { res.shutdown(); } catch (e) { /* gone */ } return; }
@@ -837,7 +942,7 @@ function start(ctx, log, opts) {
                 const p = enumOf('ProjectedModeGuidingProvider', v);
                 health.provider = v == null ? 'unknown' : p === 'CAR_PLAY' ? 'cp' : p === 'ANDROID_AUTO' ? 'aa' : p === 'NONE' ? 'none' : 'other';
             }
-            if (opts && typeof opts.onField === 'function' && src !== 'cluster') opts.onField(src, name, v);
+            if (opts && typeof opts.onField === 'function' && src !== 'cluster' && src !== 'sign') opts.onField(src, name, v);
             T.field(src, name, v, now);
         } catch (e) { note('error ' + e); }
     };

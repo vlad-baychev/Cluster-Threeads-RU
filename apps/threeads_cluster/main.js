@@ -42,7 +42,7 @@ const { Telemetry } = require('./telemetry');
 const I = require('./i18n');
 const Sg = require('./signs');
 const CameraLimit = require('./camera_limit').CameraLimit;
-const BmwLimit = require('./bmw_limit').BmwLimit;
+const { BmwLimit, STALE_MS } = require('./bmw_limit');
 const Hud = require('./hud');
 const CarPic = require('./car');
 
@@ -205,10 +205,11 @@ function engine(ctx) {
         }
         const reports = new NavReport.Session({ dataDir: ctx.dataDir, mono: nav.mono,
             panelSample: () => ({
-                source: media.metadata.source, theme, mode: settings.get('cameraLimit'),
+                source: media.source, direct: !!directPlayer.player, sport: sportSources.detail,
+                layers: theme && theme.msport && theme.panelLayers && theme.panelLayers(), theme, mode: settings.get('cameraLimit'),
                 metric: metric(), display: display.session, dass: bmw.session,
                 gear: gear && gear.status(), cockpit, lim: limDass.status(),
-                wheelSource: lateral.summary && lateral.summary.mode
+                wheelSource: sportSources.detail ? sportSources.detail.wheelSource : lateral.summary && lateral.summary.mode
             }),
             projected: () => directions.projectedAvailable(),
             sample: () => NavReport.capture(st, theme, directions.health(), directions.routing(), carplayOn, settings.get('demo') === 'on') });
@@ -362,14 +363,26 @@ function engine(ctx) {
         }, log, { pollMs: 10000 })).catch((e) => log.warn('consumption: ' + e));
 
         // 0.8.18: now playing (the iDrive texts), progress, volume; the cover from a file (coverTick)
-        const media = { preset: null, seen: {}, seenN: 0, metadata: M.createMetadata(), title: null, trackAt: Date.now(), first: true, key: '', img: null, fails: 0 };
+        const media = { source: 'none', hmi: M.metaOf(null, null), preset: null, seen: {}, seenN: 0, metadata: M.createMetadata(), title: null, trackAt: Date.now(), first: true, key: '', img: null, fails: 0 };
+        const directPlayer = new (require('./player_source').Monitor)(ctx.signals, nav.mono, mediaView);
         function mediaMeta(source, value) {
-            const m = media.metadata.update(source, value);
+            media.hmi = media.metadata.update(source, value);
+            mediaView();
+        }
+        // Keep the original menu and player as the primary text. Never
+        // substitute a background phone's title for a selected radio station.
+        function mediaView() {
+            const backup = directPlayer.value, front = media.hmi;
+            const use = backup && !front.radio && (!front.show || /^(?:Apple +)?CarPlay$/i.test(front.title) ||
+                (backup.artist && front.title === backup.artist));
+            const m = use ? backup : front;
+            media.source = use ? 'carplay' : media.metadata.source;
+            if (m === st.media) return;
             if (m.title !== media.title) {
                 const was = media.title;
                 media.title = m.title;
                 media.trackAt = Date.now();
-                log.info('media source: ' + media.metadata.source);
+                log.info('media source: ' + media.source);
                 media.seen = {}; media.seenN = 0;
                 // new track: drop the old cover until its own arrives (the first one, at startup, is taken anyway)
                 if (was !== null && (media.img || media.logo)) { media.img = null; media.logo = null; if (theme) theme.setCover(null); }
@@ -688,6 +701,12 @@ function engine(ctx) {
                 if (drive === false && st.drive !== false) limits = new CameraLimit();
                 if (drive !== st.drive) { st.drive = drive; log.info('car state: ' + cond + (drive === false ? ' (map closed)' : '')); }
                 refreshLimit(drive);
+                // Media may remain available with the engine off. A stopped
+                // theme, disconnect, phone loss or demo must drop the backup.
+                const readPlayer = st.ready && theme.msport && !st.quarantine && !car.demoActive &&
+                    settings.get('demo') !== 'on' && carplayOn !== false && !media.hmi.radio;
+                directPlayer.sync(readPlayer);
+                mediaView();
                 const inactive = drive === false || !st.ready || !st.texts || st.quarantine;
                 if (inactive) states.reset();
                 theme.setStandstill(states.current());
@@ -729,7 +748,7 @@ function engine(ctx) {
                 if (reports.running && v.show) {
                     const visible = drawable && theme.cardVis && !!card;
                     reports.frame(st.hasLanes, visible && !!(card.lanes && card.lanes.n),
-                        !!v.show.road, visible && !!card.road);
+                        !!v.show.road, visible && !!card.road, v.show.roadOrigin, theme.roadLayerStatus());
                 }
                 st.card = guidanceStatus(v, card);
                 if (card && card.eta) st.card = tr(st.card) + ' | ' + tr('Arrival') + ' ' + card.eta + ', ' + card.left + (card.km ? ', ' + card.km : '');
@@ -807,10 +826,14 @@ function engine(ctx) {
             return Lateral.display(event) || (event && event.trafficJamAssist !== undefined ? {} : null);
         });
         const lateral = new Lateral.Monitor(ctx.signals, nav.mono);
+        const sportSources = new (require('./sport_sources'))(ctx.signals, nav.mono, refresh);
         const limDass = new (require('./lim_dass').Monitor)(ctx.signals, nav.mono);
         let missingWheelSince = null;
         function stopIndicators() {
             missingWheelSince = null;
+            sportSources.stop();
+            directPlayer.stop();
+            mediaView();
             limDass.stop();
             bmw.stop();
             if (!lights.active()) display.stop();
@@ -830,9 +853,12 @@ function engine(ctx) {
             // untouched when switching themes. Respect diagnostics-only mode.
             const info = active ? settings.get('driverInfo') : 'off';
             const liveSport = !!(active && theme.msport && !car.demoActive && settings.get('demo') !== 'on');
-            const top = liveSport && settings.get('msportBar') === 'bmw' && info !== 'report';
+            const bar = liveSport && info !== 'report' ? settings.get('msportBar') : 'manual';
+            const top = bar === 'bmw' || bar === 'dass' || bar === 'legacy';
             let assist = active ? settings.get('lateral') : 'off';
-            const autoWheel = top && assist === 'off';
+            if (bar === 'dass') assist = 'split';
+            if (bar === 'legacy') assist = 'off';
+            const autoWheel = bar === 'bmw' && assist === 'off';
             if (autoWheel) assist = 'display';
             const expanded = cockpit.enable(top && info === 'off' ? 'strip' : info, metric());
             const dass = bmw.sync(mode === 'dass' ? 'dass' : 'off');
@@ -850,9 +876,24 @@ function engine(ctx) {
                 if (missingWheelSince === null || now < missingWheelSince) missingWheelSince = now;
                 if (now - missingWheelSince >= Lateral.TTL) assist = 'split';
             }
-            const symbol = lateral.sync(assist, shared);
-            const fallback = limDass.sync(top || (liveSport && info === 'panel'));
-            const view = cockpit.view(shared && shared.connected, settings.get('setSpeedScale'), symbol, fallback);
+            const wheel = lateral.sync(assist, shared);
+            const fallback = limDass.sync(bar !== 'legacy' && (top || (liveSport && info === 'panel')));
+            const displayAge = nav.mono() - cockpit.at;
+            const recent = shared && shared.connected && cockpit.value && displayAge >= 0 && displayAge < STALE_MS;
+            const picked = sportSources.pick(top ? bar : null, shared, lateral, wheel, fallback, {
+                hasLdm: !!(recent && cockpit.hasLdm),
+                dassSample: !!(limDass.session && limDass.session.sample && limDass.status() !== 'stale')
+            }, autoWheel, comparing);
+            const symbol = picked.symbol;
+            const view = cockpit.view(shared && shared.connected, settings.get('setSpeedScale'), symbol, picked.lim);
+            if (view && picked.direct) {
+                // In direct mode neither cruise state nor the set speed from
+                // DisplayDataServer2 may be attached to a different source.
+                view.mode = picked.lim && picked.lim.mode;
+                view.state = picked.lim && picked.lim.state;
+                view.speed = view.speedTone = view.bars = view.target = null;
+                view.arrowLeft = view.arrowRight = null;
+            }
             if (theme) {
                 theme.setLateral(symbol);
                 theme.setCockpit(view);

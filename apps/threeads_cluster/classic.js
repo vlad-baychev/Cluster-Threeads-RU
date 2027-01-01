@@ -546,20 +546,33 @@ function auxiliary(th,key,n) {
     const red = dial.tach ? axis(sweep(th.v.gauges.rpm.red,true,false))[1] : 0;
     th.cr.uniform(dial.ref,'u_aux',[(dial.tach?-1:1)*Math.cos(a),Math.sin(a),valid?1:0,red]);
 }
+function trackLayer(th) {
+    const fonts=th._fonts();
+    if(!fonts || !fonts.small) return 0;
+    const h=th.fonts.small.px(29);
+    return th.cr.text({target:'panel',klass:'overlay',z:2,x:76,y:664,w:478,h,
+        font:fonts.small,size:h,color:[.86,.89,.95,1],align:'left',max:48,visible:false,text:''});
+}
 function media(th) {
     const m=th.classicTrack;
     const mode=th.bcState && th.bcState.mode;
     // In M Sport the BC cards have their own area. Keep the explicit empty
     // page and the priority of BMW warnings in the lower strip.
-    const show=m && m.show && m.title && !th.warnIn && (!mode || (th.msport && mode!==3));
+    const show=m && m.show && m.title && !th.warnIn && (!mode || (th.msport && mode!==3)) && !(th.msport && th.quarantine);
     if(!th.refs.track && (!show || !th._fonts())) return;
-    const f=th.fonts.small, h=f.px(29);
-    const txt=show?T.fit(T.clean([m.song || m.title,m.artist].filter(Boolean).join('  ·  ')),472,x=>f.width(x,29)):'';
+    const f=th.fonts.small;
+    let txt=show?T.fit(T.clean([m.song || m.title,m.artist].filter(Boolean).join('  ·  ')),472,x=>f.width(x,29)):'';
+    if(th.msport && !th._panelRequest('track',txt)) txt='';
     if(txt===th.trackShown) return;
-    if(!th.refs.track) th.refs.track=th.cr.text({target:'panel',klass:'overlay',z:2,x:76,y:664,w:478,h,
-        font:th._fonts().small,size:h,color:[.86,.89,.95,1],align:'left',max:48,visible:false,text:''});
-    if(txt) th.cr.setText(th.refs.track,txt);
+    if(!th.refs.track) th.refs.track=trackLayer(th);
+    if(txt) {
+        const sent=th.cr.setText(th.refs.track,txt);
+        if(th.msport && !sent) {
+            th._panelEvent(th.refs.track,'error');
+            return;
+        }
+    }
     th.cr.set(th.refs.track,{visible:!!txt});
     th.trackShown=txt;
 }
-module.exports={layout,turnCard,sign,boxes,shade,build,update,auxiliary,media,sweep,FS,sample,rpmPlan,rpmAt,setRpm,rpmStep,stopRpm};
+module.exports={layout,turnCard,sign,boxes,shade,build,update,auxiliary,trackLayer,media,sweep,FS,sample,rpmPlan,rpmAt,setRpm,rpmStep,stopRpm};

@@ -89,13 +89,15 @@ class Monitor {
             s.proxy = p;
             await this.signals.onAvailable(p, (on) => {
                 if (s !== this.session || s.failed) return;
+                // Older bindings can notify without ever delivering availability.
+                // A definite transition starts a new epoch, including the first UP.
+                if (on !== true || s.available !== true) s.steering = s.lines = null;
                 s.available = on === true;
-                if (!s.available) s.steering = s.lines = null;
             });
             for (const field of FIELDS[s.mode]) {
                 if (s !== this.session) return;
                 await this.signals.on(p, field, (event) => {
-                    if (s !== this.session || s.failed || !s.available) return;
+                    if (s !== this.session || s.failed || s.available === false) return;
                     const at = this.now();
                     s.count++;
                     if (field !== 'displayLaneMarkings') s.steering = { at, value: steering(event) };
@@ -134,7 +136,8 @@ class Monitor {
             const age = now - s[k].at;
             if (!Number.isFinite(age) || age < 0 || age >= TTL) s[k] = null;
         }
-        const connected = !!(s.ready && s.available && !s.failed);
+        const connected = !!(s.ready && !s.failed && s.available !== false &&
+            (s.available === true || s.steering || s.lines));
         const wheel = s.steering && s.steering.value, lines = s.lines && s.lines.value;
         return this.show(mode, connected, s.count, connected && (wheel || lines) ? Object.assign({}, wheel, lines) : null);
     }

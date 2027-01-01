@@ -5,6 +5,11 @@ const STALE_MS = require('./bmw_limit').STALE_MS;
 // A local, per-session histogram. Only these fixed counters can reach the QR.
 // Do not keep metadata, event objects, speeds or per-sample timestamps.
 const FIELDS = {
+    T: ['shown', 'waiting', 'refused', 'hidden'],
+    N: ['direct', 'events', 'cluster', 'sign', 'missing', 'signText', 'signEmpty'],
+    P: ['active', 'title', 'noText', 'trackShown', 'trackRefused'],
+    B: ['display', 'wheelField', 'ldmField', 'split', 'combined', 'legacy', 'legacyWheel', 'legacyLim', 'directDass', 'directLegacy'],
+    R: ['wheelShown', 'wheelRefused', 'cruiseShown', 'cruiseRefused', 'limInvalid', 'limStale'],
     M: ['menu', 'player', 'empty', 'visible', 'bc', 'warning'],
     L: ['off', 'sli', 'dass', 'camera', 'nonMetric', 'shown'],
     S: ['down', 'stale', 'accepted', 'none', 'end', 'extra', 'unsure', 'unit', 'code', 'data'],
@@ -29,7 +34,7 @@ class PanelDiag {
     }
     sample(input, now) {
         const t = input.theme, source = input.source, mode = input.mode;
-        this.M[source === 'menu' || source === 'player' ? source : 'empty']++;
+        this.M[source === 'menu' || source === 'player' ? source : source === 'carplay' ? 'player' : 'empty']++;
         if (t && source !== 'none') {
             if (t.fixed && t.warnIn) this.M.warning++;
             else if (t.fixed ? t.trackShown : t.media && t.media.show && !(t.bcState && t.bcState.mode)) this.M.visible++;
@@ -42,6 +47,28 @@ class PanelDiag {
         if (mode === 'dass') this.D[state(input.dass, now)]++;
         if (t && t.msport) {
             this.sport = true;
+            const layers = input.layers || {}, links = input.sport || {};
+            if (input.direct) this.P.active++;
+            if (source === 'carplay') this.P.title++;
+            if (layers.track === 'noText') this.P.noText++;
+            if (layers.track === 'shown') this.P.trackShown++;
+            if (layers.track === 'refused') this.P.trackRefused++;
+            if (links.mode === 'bmw') this.B.display++;
+            if (links.primaryWheel) this.B.wheelField++;
+            if (links.primaryLdm) this.B.ldmField++;
+            if (links.split) this.B.split++;
+            if (links.combined) this.B.combined++;
+            if (links.old) this.B.legacy++;
+            if (links.oldWheel) this.B.legacyWheel++;
+            if (links.oldLim) this.B.legacyLim++;
+            if (links.mode === 'dass') this.B.directDass++;
+            if (links.mode === 'legacy') this.B.directLegacy++;
+            if (layers.wheel === 'shown') this.R.wheelShown++;
+            if (layers.wheel === 'refused') this.R.wheelRefused++;
+            if (layers.cruise === 'shown') this.R.cruiseShown++;
+            if (layers.cruise === 'refused') this.R.cruiseRefused++;
+            if (input.lim === 'invalid') this.R.limInvalid++;
+            if (input.lim === 'stale') this.R.limStale++;
             if (FIELDS.G.indexOf(input.gear) >= 0) this.G[input.gear]++;
             if (t.sport && t.sport.gear) this.G.drawn++;
             const c = input.cockpit, v = c && c.value, a = this.A;
@@ -59,7 +86,10 @@ class PanelDiag {
                 a.lim++;
                 if (row.state === 'select') a.select++;
                 if (row.speed) a.number++;
-                else if (!v || !c.hasLdm) a.dassOnly++;
+                else if (links.mode === 'legacy') return;
+                else if (links.mode === 'dass' || !v || !c.hasLdm) {
+                    if (input.lim === row.state) a.dassOnly++;
+                }
                 else if (v.speedRaw !== null && row.state !== 'warning' && row.state !== 'takeover') {
                     if (v.speedMetric) a.scale++;
                     else a.units++;
@@ -84,7 +114,8 @@ class PanelDiag {
         v[diff === 0 ? 'equal' : diff === 1 ? 'plusOne' : diff === -1 ? 'minusOne' : 'other']++;
     }
     text() {
-        return Object.keys(FIELDS).filter(g => (g !== 'D' || this.L.dass) && (this.sport || (g !== 'G' && g !== 'A')))
+        return Object.keys(FIELDS).filter(g => ((g !== 'N' && g !== 'T') || FIELDS[g].some(k => this[g][k])) &&
+            (g !== 'D' || this.L.dass) && (this.sport || 'GAPBR'.indexOf(g) < 0))
             .map(g => g + ' ' + FIELDS[g].map(k => Math.min(999999, this[g][k])).join(',')).join('\n');
     }
 }

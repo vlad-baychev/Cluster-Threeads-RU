@@ -169,6 +169,7 @@ class Theme extends EventEmitter {
             this._gauge(k, null);
         });
 
+        if (this.msport) this._reservePanel();
         if (this.fixed) this.refs.shade = this.scene.shade(cr, v.shade);
         else {
             const sd = v.shade;
@@ -190,17 +191,22 @@ class Theme extends EventEmitter {
         this._buildStandstill();
 
         cr.on('layer', (ref, state) => {
+            this._roadEvent(ref, state);
+            if (this.msport) this._panelEvent(ref, state);
             if (ref !== backing) return;
             this.backingShown = state === 'shown';
             this.tick();
         });
         cr.on('refused', (op, ref) => {
+            this._roadEvent(ref, 'error');
+            if (this.msport) this._panelEvent(ref, 'error');
             if (op === 'host') this.placement = null;
             else if (ref === backing) this.backingShown = false;
             else return;
             this.tick();
         });
         cr.on('disconnected', () => {
+            this.roadLayer = 'waiting';
             if (this.fixed) {
                 this.clearRpm();
                 if (this.msport) this.setGear(null);
@@ -209,6 +215,10 @@ class Theme extends EventEmitter {
             }
             this.setLateral(null);
             this.setCockpit(null);
+            if (this.msport) {
+                this._hideTrack();
+                this._resetPanel();
+            }
             this.setEngineNumbers(false);
             this.setStandstill(null);
             this.setCameraLimit(null);
@@ -236,6 +246,7 @@ class Theme extends EventEmitter {
             }
             if (reason) { this.setCockpit(null); this.setEngineNumbers(false); this.setLateral(null); this.setStandstill(null); this.setCameraLimit(null); this.setTurn(null, null); }
             this.quarantine = reason || '';
+            if (this.msport && reason) this._hideTrack();
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
             this.tick();
             if (reason) this.log.warn('cluster-render is keeping us aside (loss guard): ' + reason);
@@ -262,6 +273,7 @@ class Theme extends EventEmitter {
             const a = cr.asset({ target: 'panel', format: 'r8', w: f.w, h: f.h, sampling: 'bilinear' });
             cr.pixels(a, null, f.pixels);
             refs[k] = cr.font(a, { line: f.line, glyphs: f.glyphs });
+            if (this.msport && k === 'small') this.trackAtlas = a;
         });
         this.fontRefs = refs;
         return refs;
@@ -486,25 +498,95 @@ class Theme extends EventEmitter {
         this.warnShown = now;
     }
 
+    // Reserve the hidden M Sport layers before optional cards. The client
+    // holds text until hello and sends image pixels only when data arrives.
+    _reservePanel() {
+        this.refs.lateral = this._lateralImage();
+        this.refs.cockpit = { cruise: this._cockpitImage('cruise') };
+        this.coKeys = {};
+        this.refs.track = Classic.trackLayer(this);
+        this.trackShown = '';
+        this._resetPanel();
+        this.cr.on('ready', () => this.scene.media(this));
+    }
+
+    _resetPanel() {
+        this.panelState = {
+            wheel: this.refs.lateral ? 'none' : 'refused',
+            cruise: this.refs.cockpit.cruise ? 'none' : 'refused',
+            track: this.refs.track ? 'none' : 'refused'
+        };
+    }
+
+    /** A shown layer requires a service event. It cannot confirm physical visibility. */
+    panelLayers() {
+        return this.panelState ? Object.assign({}, this.panelState) : { wheel: 'none', cruise: 'none', track: 'none' };
+    }
+
+    _panelRequest(key, on) {
+        const s = this.panelState;
+        if (s[key] === 'refused') return false;
+        if (!on) s[key] = 'none';
+        else if (key === 'track' && this.cr.ready && !this.cr.texts) s[key] = 'noText';
+        else if (s[key] !== 'shown') s[key] = 'requested';
+        return s[key] !== 'noText';
+    }
+
+    _hideTrack() {
+        if (this.trackShown) this.cr.set(this.refs.track, { visible: false });
+        this.trackShown = '';
+        this._panelRequest('track', false);
+    }
+
+    _panelEvent(ref, state) {
+        if (!ref) return;
+        const s = this.panelState, r = this.refs;
+        const fontError = state === 'error' && (ref === this.trackAtlas || (this.fontRefs && ref === this.fontRefs.small));
+        let key;
+        if (ref === r.lateral) key = 'wheel';
+        else if (ref === r.cockpit.cruise) key = 'cruise';
+        else if (ref === r.track || fontError) key = 'track';
+        else return;
+        if (s[key] === 'refused') return;
+        if (state === 'error') {
+            // A rejected ref stays in the client for its next connection.
+            // Hide stale contents once, without retrying on each dashboard tick.
+            s[key] = 'refused';
+            if (key === 'wheel') this.setLateral(null);
+            else if (key === 'cruise') this._cockpitLayer('cruise', null);
+            else this._hideTrack();
+        } else if (s[key] === 'requested' || s[key] === 'shown') {
+            s[key] = state === 'shown' ? 'shown' : 'requested';
+        }
+    }
+
+    _cockpitImage(key) {
+        const src = CockpitArt.boxes[key], b = this.fixed ? this.scene.boxes[key] : src;
+        return this.cr.image({ target: 'panel', klass: 'overlay', z: 6, x: b[0], y: b[1],
+            w: b[2], h: b[3], iw: src[2] * 2, ih: src[3] * 2, sampling: 'bilinear', visible: false });
+    }
+
     _cockpitLayer(key, value) {
         const cr = this.cr, refs = this.refs.cockpit;
         let ref = refs[key];
+        const cruise = this.msport && key === 'cruise';
         if (!value) {
+            if (cruise) this._panelRequest(key, false);
             if (ref && this.coKeys[key]) cr.set(ref, { visible: false });
             this.coKeys[key] = null;
             return;
         }
+        if (cruise && !this._panelRequest(key, true)) return;
         const id = JSON.stringify(value);
         if (id === this.coKeys[key]) return;
         if (!ref) {
-            const src = CockpitArt.boxes[key], b = this.fixed ? this.scene.boxes[key] : src;
-            ref = cr.image({ target: 'panel', klass: 'overlay', z: 6, x: b[0], y: b[1],
-                w: b[2], h: b[3], iw: src[2] * 2, ih: src[3] * 2, sampling: 'bilinear', visible: false });
+            ref = this._cockpitImage(key);
             if (!ref) return;
             refs[key] = ref;
         }
         if (!cr.pixels(ref, null, CockpitArt.pixels(key, value, this.lang === 'ru'))) {
-            this._cockpitLayer(key, null);
+            if (cruise) this._panelEvent(ref, 'error');
+            else this._cockpitLayer(key, null);
             return;
         }
         if (!this.coKeys[key]) cr.set(ref, { visible: true });
@@ -564,25 +646,33 @@ class Theme extends EventEmitter {
             Math.round(rpm) + (ru ? ' об/мин' : ' rpm') : '');
     }
 
+    _lateralImage() {
+        const b = this.msport ? this.scene.assist : this.fixed ? { x: 678, y: 156, w: 152, h: 47 } : LateralArt.box;
+        return this.cr.image({ target: 'panel', klass: 'overlay', z: 6, x: b.x, y: b.y, w: b.w, h: b.h,
+            iw: LateralArt.box.w * 2, ih: LateralArt.box.h * 2, sampling: 'bilinear', visible: false });
+    }
+
     setLateral(value) {
-        const cr = this.cr, b = this.msport ? this.scene.assist : this.fixed ? { x: 678, y: 156, w: 152, h: 47 } : LateralArt.box;
+        const cr = this.cr;
         let ref = this.refs.lateral;
         if (!value || this.quarantine || this.carSt) {
+            if (this.msport) this._panelRequest('wheel', false);
             if (ref && this.lateralKey) cr.set(ref, { visible: false });
             this.lateralKey = null;
             return;
         }
+        if (this.msport && !this._panelRequest('wheel', true)) return;
         const pulse = !!value.blink && Math.floor(this.now() / 500) % 2 === 1;
         const key = JSON.stringify([value.wheel, value.left, value.right, value.hands, pulse]);
         if (key === this.lateralKey) return;
         if (!ref) {
-            ref = cr.image({ target: 'panel', klass: 'overlay', z: 6, x: b.x, y: b.y, w: b.w, h: b.h,
-                iw: LateralArt.box.w * 2, ih: LateralArt.box.h * 2, sampling: 'bilinear', visible: false });
+            ref = this._lateralImage();
             if (!ref) return;
             this.refs.lateral = ref;
         }
         if (!cr.pixels(ref, null, LateralArt.pixels(value, this.lang === 'ru', pulse))) {
-            this.setLateral(null);
+            if (this.msport) this._panelEvent(ref, 'error');
+            else this.setLateral(null);
             return;
         }
         if (!this.lateralKey) cr.set(ref, { visible: true });
@@ -1263,6 +1353,24 @@ class Theme extends EventEmitter {
             .concat(Object.keys(refs.texts).map((k) => refs.texts[k])).filter((ref) => ref).forEach((ref) => { this.turnShown.vis[ref] = false; });
     }
 
+    // The renderer reports the state of a layer, not a receipt for each string.
+    // These observations never change the card, replay or navigation sources.
+    _roadEvent(ref, state) {
+        const r = this.refs.turn;
+        if (!ref || !r || !this.cr.ready) return;
+        if (state === 'error' && (ref === r.texts.road || ref === r.font_small)) this.roadLayer = 'refused';
+        else if (ref === r.texts.road && this.turnShown.visible && this.roadLayer !== 'refused')
+            this.roadLayer = state === 'shown' ? 'shown' : 'waiting';
+    }
+
+    /** Fixed status for local diagnostics. No road or maneuver data leaves the scene. */
+    roadLayerStatus() {
+        const r = this.refs.turn, sh = this.turnShown;
+        if (!r || !r.texts.road || this.roadLayer === 'refused') return 'refused';
+        if (!sh.visible || !sh.texts.road) return 'hidden';
+        return this.roadLayer || 'waiting';
+    }
+
     /** Shows / hides a card layer, only on change. */
     _vis(ref, on) {
         if (!ref) return;
@@ -1337,6 +1445,7 @@ class Theme extends EventEmitter {
             this._mapOptions(this.refs.bg, !!tl);
         }
         sh.visible = vis;
+        if (!vis && this.roadLayer !== 'refused') this.roadLayer = 'waiting';
         if (row && sh.trip !== tl) { sh.trip = tl; this.cr.setText(r.trip, tl); }
         this.tripVis = !!tl;
         this._vis(r.trip, this.tripVis);
@@ -1350,7 +1459,8 @@ class Theme extends EventEmitter {
         Object.keys(r.texts).forEach((k) => {
             if (sh.texts[k] === card[k]) return;
             sh.texts[k] = card[k];
-            this.cr.setText(r.texts[k], card[k]);
+            const accepted = this.cr.setText(r.texts[k], card[k]);
+            if (k === 'road' && accepted === false) this.roadLayer = 'refused';
         });
         this._center(card);
         return card;

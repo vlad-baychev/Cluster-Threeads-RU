@@ -137,16 +137,31 @@ class Session {
     }
     elapsed() { return Math.floor(Math.max(this.now() - this.started, this.mono() - this.origin) / 1000); }
     metric(k) {
-        if (!this.running || W.METRICS.indexOf(k) < 0 || this.elapsed() >= W.SECONDS) return;
+        if (!this.running || this.elapsed() >= W.SECONDS) return;
+        if (k === 'signText' || k === 'signEmpty') {
+            if (this.panel) this.panel.N[k]++;
+            return;
+        }
+        if (W.METRICS.indexOf(k) < 0) return;
         const c = this.r.counts;
         if (c[k] < 65535) c[k]++;
     }
-    // The caller supplies presence flags only. A successful setTurn is not physical display feedback.
-    frame(lanes, drawn, road, labelled) {
+    // Only presence flags and fixed categories. A layer event is not physical display feedback.
+    frame(lanes, drawn, road, labelled, origin, layer) {
         if (!this.running || this.elapsed() >= W.SECONDS) return;
         const c = this.r.counts;
         if (c.turnFrames >= 65535) return;
         c.turnFrames++;
+        if (this.panel) {
+            const source = origin === 'events' || origin === 'cluster' || origin === 'sign' ? origin : 'direct';
+            this.panel.N[road === true ? source : 'missing']++;
+            if (road === true) {
+                if (!labelled) this.panel.T.hidden++;
+                else if (layer === 'shown') this.panel.T.shown++;
+                else if (layer === 'refused') this.panel.T.refused++;
+                else this.panel.T.waiting++;
+            }
+        }
         if (lanes === true) {
             c.laneFrames++;
             if (drawn === true) c.laneDrawn++;

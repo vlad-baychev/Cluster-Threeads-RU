@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Три темы для ID7. Threeads, «Классика» и M Sport с тахометром до 5000 об/мин. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.34",
+  "version": "0.22.35",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -103,6 +103,23 @@
         "TrafficSignRecognitionFrontCamera"
       ]
     },
+    "de.bmw.infotainment.displaydataserver.DisplayDataServer": {
+      "_optional": "M Sport legacy BMW display, read only",
+      "_instances": "1",
+      "functionalLibraryData": "rs"
+    },
+    "de.bmw.infotainment.entertainment.mediasource.MediaSource": {
+      "_optional": "Active media source for CarPlay title, read only",
+      "_instances": "1",
+      "activeSourceId": "rs",
+      "sources": "rs"
+    },
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
+      "_optional": "Active CarPlay title, read only",
+      "_instances": "CarPlayMedia",
+      "currentItemMetadata": "rs",
+      "playerState": "rs"
+    },
     "de.bmw.infotainment.displaydata.DisplayDataServer2": {
       "_optional": "BMW Speed Limit Info, current display data, read only",
       "functionalLibraryData": "rs"
@@ -137,6 +154,13 @@
       "_optional": "tyre pressure, in the BC button circle (B8), read-only",
       "statusTyrePressure": "rs",
       "statusTargetTyrePressure": "rs"
+    },
+    "de.bmw.infotainment.navigation.guiding.GuidanceRenderedContent": {
+      "_optional": "Turn sign text for the same BMW maneuver, notifications only",
+      "_instances": "Main_Instance",
+      "_broadcasts": [
+        "viewContentChanged"
+      ]
     },
     "de.bmw.infotainment.navigation.guiding.GuidanceEventList": {
       "_optional": "turn card: the phone's turns (CarPlay, Android Auto)",
@@ -295,7 +319,9 @@
       "default": "bmw",
       "options": [
         ["bmw", "BMW steering, LIM and cruise"],
-        ["manual", "Follow general assistant settings"]
+        ["manual", "Follow general assistant settings"],
+        ["dass", "DASS steering and LIM"],
+        ["legacy", "BMW legacy steering and LIM"]
       ]
     },
     {

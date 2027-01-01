@@ -3,6 +3,7 @@
 // Independent sources. Never mix the camera, an upcoming restriction, cruise
 // settings or a navigation app's map with the current BMW indication.
 const sources = {
+    legacy: ['de.bmw.infotainment.displaydataserver.DisplayDataServer', 'functionalLibraryData'],
     dass: ['de.bmw.dass.TrafficSignRecognition', 'TrafficSignRecognition'],
     sli: ['de.bmw.infotainment.displaydata.DisplayDataServer2', 'functionalLibraryData'],
 };
@@ -134,8 +135,10 @@ class BmwLimit {
         s.when = this.now();
         s.next = s.when + POLL_MS;
         // Both views of DisplayDataServer2 share the same subscription and late-read guard.
-        if (s.mode === 'sli' && this.extractDisplay) s.extra = this.extractDisplay(event, kind);
-        s.value = decode(s.mode, event);
+        if (s.mode !== 'dass' && this.extractDisplay) s.extra = this.extractDisplay(event, kind);
+        // The first-generation display has unrelated sign codes. It only
+        // supplies the caller's separate steering and limiter snapshot.
+        s.value = s.mode === 'legacy' ? null : decode(s.mode, event);
         s.reason = s.value ? null : reason(s.mode, event);
         if (s.value) s.accepted++;
         // A provider can send its initial value before subscribe resolves.
@@ -154,7 +157,7 @@ class BmwLimit {
         const token = s.pending = {}, observer = this.observer;
         Promise.resolve().then(() => {
             if (this.session !== s || token !== s.pending) return;
-            return s.proxy.getValue(sources.sli[1], READ_MS);
+            return s.proxy.getValue(sources[s.mode][1], READ_MS);
         }).then((event) => {
             if (this.session !== s || token !== s.pending) return;
             s.pending = null;
@@ -166,7 +169,7 @@ class BmwLimit {
     }
     sync(mode) {
         if (this.session && mode !== this.session.mode) this.stop();
-        if (mode !== 'sli' && mode !== 'dass') return null;
+        if (mode !== 'sli' && mode !== 'dass' && mode !== 'legacy') return null;
         const prev = this.session, now = this.now();
         // Retry failed setup on a normal panel tick. A new session prevents a
         // callback retained by the closed proxy from updating its replacement.
@@ -177,7 +180,7 @@ class BmwLimit {
         }
         const s = this.session;
         if (s.failed || s.available === false) return null;
-        if (mode === 'sli') this.snapshot(s, now);
+        if (mode !== 'dass') this.snapshot(s, now);
         if (!fresh(s, now)) {
             s.value = null;
             s.extra = null;
@@ -186,7 +189,7 @@ class BmwLimit {
     }
     displaySnapshot() {
         const s = this.session;
-        if (!s || s.mode !== 'sli') return null;
+        if (!s || s.mode === 'dass') return null;
         // Older SDKs may deliver data without the availability callback. In
         // that case only a fresh packet can confirm the display connection.
         const recent = fresh(s, this.now());

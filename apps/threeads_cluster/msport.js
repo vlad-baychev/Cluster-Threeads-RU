@@ -23,7 +23,7 @@ function layout(base) {
     g.num = {x:788,y:249,w:320,h:92,align:.5};
     g.label = {x:902,y:349,w:92,h:34,text:'km/h',align:'center',color:'#c3ddff'};
     g.idle = Object.assign({},g.idle,{x:813,y:288,w:270,em:37});
-    v.clock = Object.assign({},v.clock,{right:706,y:74});
+    v.clock = Object.assign({},v.clock,{right:734,y:74});
     v.temps.ext = Object.assign({},v.temps.ext,{right:1312,y:74});
     v.turn = {x:118,y:187,w:490,h:84};
     v.shade = {x:18,y:146,w:739,h:235,a:.9,withCard:true};
