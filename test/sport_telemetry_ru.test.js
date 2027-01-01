@@ -126,7 +126,8 @@ async function run() {
     assert(!panel.text().includes('SECRET'));
     for (const key of ['msportCameras','dassLimScale']) {
         const setting = spec.settings.find(s => s.key === key);
-        assert.strictEqual(setting.when.clusterStyle, 'msport');
+        assert.deepStrictEqual(setting.when.clusterStyle, key === 'msportCameras' ?
+            ['msport', 'id8map'] : ['msport', 'id8road', 'id8sport', 'id8map', 'f90']);
         assert.strictEqual(setting.default, key === 'msportCameras' ? 'on' : 'off');
     }
     console.log('ok local QR counts start at recording baseline and expose no camera text, raw units or speed');
