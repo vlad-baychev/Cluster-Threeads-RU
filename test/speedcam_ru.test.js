@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { CameraIndex, event, choose } = require('../apps/threeads_cluster/speedcam');
+const { CameraIndex, SpeedCam, event, choose } = require('../apps/threeads_cluster/speedcam');
 
 // Synthetic points cross both sides of tile boundaries. No journey fixture.
 function build(points) {
@@ -67,3 +67,107 @@ assert.strictEqual(choose(route,null),route);
 assert.throws(() => new CameraIndex(Buffer.alloc(20)));
 assert.throws(() => new CameraIndex(north.data.slice(0,-1)));
 console.log('ok no cross-source limit transfer, active CarPlay section wins, malformed index refused');
+
+async function approach() {
+    let ms = 100;
+    const callbacks = {};
+    const cam = new SpeedCam({
+        proxy: () => ({ getValue: () => false }),
+        onAvailable: (_, f) => { callbacks.up = f; f(true); },
+        on: (_, k, f) => { callbacks[k] = f; }
+    }, () => ms);
+    cam.index = build([n(100), n(250)]);
+    cam.read = {};
+    const tick = (speed, dt) => { ms += dt || 0; return cam.sync(true, speed); };
+    const loc = (metres, fields) => callbacks.currentLocation(Object.assign({
+        latitude: n(metres).lat, longitude: fix.lon, heading: 0, coordinatesValid: true, status: 1
+    }, fields));
+    tick(72);
+    await new Promise(resolve => setImmediate(resolve));
+    loc(-10); assert.strictEqual(tick(72, 500), null);
+    loc(0); assert(tick(72).over);
+    return { cam, tick, loc, callbacks };
+}
+
+async function run() {
+    const { cam, tick, loc } = await approach();
+    assert.deepStrictEqual(cam.diagnostics(), {
+        loaded: true, failed: false, ready: true, demo: false, speed: true, received: true,
+        road: true, valid: true, confirmed: true, stopped: false, hit: true, held: false
+    });
+    assert(!tick(3, 500).over);
+    loc(1); assert.strictEqual(tick(3).metres, 99);
+    assert.strictEqual(tick(0, 500).metres, 99);
+    for (let second = 1; second <= 29; second++) {
+        loc(1);
+        const kept = tick(0);
+        assert(kept && kept.metres === 99 && !kept.over);
+        assert(cam.diagnostics().held);
+        tick(0, 1000);
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    loc(1); assert.strictEqual(tick(0), null);
+    assert(!cam.diagnostics().held && !cam.diagnostics().hit);
+    assert.strictEqual(tick(40), null);
+    console.log('ok confirmed camera survives braking and live stationary repeats for less than 30 s, with no overspeed');
+
+    for (const reason of ['no fix', 'no speed', 'demo', 'lost', 'off road', 'reverse', 'heading', 'drift', 'resume', 'old repeat']) {
+        const h = await approach();
+        h.tick(0, 500); h.loc(0); assert(h.tick(0));
+        if (reason === 'no fix') { h.tick(0, 1000); h.tick(0, 1000); }
+        if (reason === 'no speed') h.tick(null);
+        if (reason === 'demo') h.callbacks.demoModeActive(true);
+        if (reason === 'lost') h.callbacks.up(false);
+        if (reason === 'off road') h.loc(0, { status: 2 });
+        if (reason === 'reverse') h.loc(-5);
+        if (reason === 'heading') h.loc(0, { heading: 180 });
+        if (reason === 'drift') {
+            h.tick(0, 1000); h.loc(-2); assert(h.tick(0));
+            h.tick(0, 1000); h.loc(-4);
+        }
+        if (reason === 'resume') {
+            h.tick(0, 1000); h.loc(0); assert(h.tick(0, 1000));
+            assert.strictEqual(h.tick(40), null);
+        }
+        if (reason === 'old repeat') {
+            h.tick(0, 1000); h.tick(0, 1000); h.loc(0);
+        }
+        assert.strictEqual(h.tick(0), null, reason);
+        assert(!h.cam.diagnostics().hit, reason);
+        h.cam.stop();
+        assert(Object.values(h.cam.diagnostics()).every(v => v === false));
+    }
+    console.log('ok no stale position or speed, disconnect, demo, rollback, direction change or stale data on restart');
+    const first = build([n(5), n(95)]), prior = first.nearest(fix);
+    const passed = Object.assign({}, fix, { speed: 2, lat: n(6).lat });
+    assert.strictEqual(first.nearest(passed, prior), null);
+    assert.strictEqual(first.nearest(passed), null);
+    assert.strictEqual(first.nearest(Object.assign({}, passed, { speed: 5 })).metres, 89);
+    console.log('ok a stop cannot acquire a camera or switch to another one after passing the first');
+
+    const fs = require('fs'), read = fs.readFile, callbacks = [];
+    let ms = 0;
+    const pending = new SpeedCam({}, () => ms);
+    const poll = dt => { ms += dt; assert.strictEqual(pending.sync(true, 50), null); };
+    try {
+        fs.readFile = (file, done) => {
+            assert.strictEqual(require('path').basename(file), 'speedcam.bin');
+            callbacks.push(done);
+        };
+        poll(0);
+        callbacks[0](new Error('I/O'));
+        assert(pending.diagnostics().failed);
+        poll(2999); assert.strictEqual(callbacks.length, 1);
+        poll(1); callbacks[1](new Error('I/O'));
+        poll(14999); assert.strictEqual(callbacks.length, 2);
+        poll(1); callbacks[2](new Error('I/O'));
+        poll(60000); assert.strictEqual(callbacks.length, 3);
+        pending.stop(); poll(0); pending.stop();
+        callbacks[3](new Error('I/O')); assert(!pending.diagnostics().failed);
+        poll(0); callbacks[4](null, north.data);
+        poll(60000); assert.strictEqual(callbacks.length, 5);
+        assert(pending.diagnostics().failed && !pending.diagnostics().loaded);
+    } finally { fs.readFile = read; }
+    console.log('ok read failures have bounded retries, stale callbacks and invalid database content cannot activate GPS');
+}
+run().catch(e => { console.error(e); process.exitCode = 1; });
