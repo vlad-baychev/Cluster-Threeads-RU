@@ -104,6 +104,7 @@ async function recover(mode) {
     now++; poll(); await next();
     const p = proxies[2];
     p[key](wheel);
+    assert.strictEqual(poll().wheel, 'green');
     p.available(true);
     proxies[0].available(true);
     proxies[0][key](wheel);
@@ -112,11 +113,12 @@ async function recover(mode) {
     assert.strictEqual(poll().wheel, 'green');
     p.available(false);
     p[key](wheel);
+    assert.strictEqual(poll(), null);
     p.available(true);
     assert.strictEqual(poll(), null);
     monitor.stop(); await next();
     assert.deepStrictEqual(proxies.map(x => x.closed), [1, 1, 1]);
-    console.log('ok DASS ' + mode + ' reconnects after failed setup, requires availability and ignores retired callbacks');
+    console.log('ok DASS ' + mode + ' reconnects after failed setup, accepts a fresh notification without availability and ignores retired callbacks');
 }
 
 Promise.all([displayLink(true), displayLink(false), recover('split'), recover('combined')]).catch(e => { console.error(e); process.exitCode = 1; });
