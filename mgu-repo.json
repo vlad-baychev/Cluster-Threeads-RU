@@ -8,6 +8,7 @@
     ],
     "build": {
       "python": "kit/tools/build.py",
+      "network": ["threeads_cluster"],
       "args": [
         "--language",
         "ru",
@@ -21,6 +22,7 @@
         "kit/localization",
         "kit/tools/build.py",
         "kit/tools/pack_data.py",
+        "kit/tools/speedcam_data.py",
         "kit/tools/localize.py",
         "kit/tools/locale-revisions.json",
         "kit/tools/oapgen",
