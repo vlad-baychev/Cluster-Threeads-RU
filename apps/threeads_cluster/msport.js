@@ -252,5 +252,55 @@ function build(th) {
     gear(th,null);
     s.trip=cr.image({target:'panel',klass:'overlay',z:1,x:191,y:232,w:464,h:272,iw:464,ih:272,fps:4,visible:false});
 }
-module.exports={layout,boxes,assist,sign,limits,oilLevel,digitAtlas,build,gear,trip,auxiliary,FS,sample,setRpm,rpmStep,stopRpm,
+// The lower left is clear of the turn, lanes, route marker and bottom readouts.
+// No layer is allocated until the first verified event on a live map.
+function cameraText(event, ru) {
+    if (!event) return null;
+    if (event.kind === 'inside') return [ru ? 'Контроль' : 'Zone', ru ? 'На участке' : 'In zone'];
+    if (event.kind !== 'point' && event.kind !== 'section') return null;
+    const m = event.metres;
+    if (!Number.isInteger(m) || m < 1 || m > 2000) return null;
+    const length = m < 1000 ? m + (ru ? ' м' : ' m') :
+        (m / 1000).toFixed(1).replace('.', ru ? ',' : '.') + (ru ? ' км' : ' km');
+    return [event.kind === 'point' ? (ru ? 'Камера' : 'Camera') : (ru ? 'До участка' : 'Zone ahead'), length];
+}
+function routeCamera(th, event) {
+    const s = th.sport;
+    if (!s || s.cameraFailed) return;
+    const text = cameraText(event, th.lang === 'ru'), key = text && text.join('|');
+    if (!text) {
+        if (s.cameraKey) th.cr.set(s.cameraRef,{visible:false});
+        s.cameraKey = null;
+        return;
+    }
+    if (s.cameraKey === key) return;
+    const w=212, h=78;
+    if (!s.cameraRef) s.cameraRef = th.cr.image({target:'panel',klass:'overlay',z:5,
+        x:94,y:487,w,h,iw:w*2,ih:h*2,sampling:'bilinear',visible:false});
+    if (!s.cameraRef) { s.cameraFailed=true; return; }
+    let gfx;
+    try { gfx=require('./kit/canvas'); } catch(e) { gfx=require('../../kit/runtime/canvas'); }
+    const c=new gfx.ScaledCanvas(w,h,2), amber='#ffbf52', dark='#081322';
+    c.clear([0,0,0,0]);
+    c.card(1,1,w-2,h-2,12,[[0,[14,25,40,248]],[1,[4,10,19,247]]]);
+    c.strokeRoundRect(1,1,w-2,h-2,12,1,'#405268');
+    c.strokeRoundRect(17,21,44,31,5,3,amber);
+    c.circle(42,36,10,amber); c.circle(42,36,7,dark);
+    c.circle(42,36,3.8,amber); c.circle(24,28,2,amber);
+    c.line(39,53,39,59,3,amber); c.line(28,59,50,59,3,amber);
+    c.line(74,14,74,64,1,'#354554');
+    const label={literal:true,align:'center',font:'label'};
+    c.text(text[0],142,28,21,amber,label);
+    c.text(text[1],142,63,event.kind==='inside'?24:34,'#f8fbff',{literal:true,align:'center',font:'bold'});
+    const d=c.canvas.d;
+    if (!th.cr.pixels(s.cameraRef,null,Buffer.from(d.buffer,d.byteOffset,d.length))) {
+        routeCamera(th,null);
+        s.cameraFailed=true;
+        return;
+    }
+    if (!s.cameraKey) th.cr.set(s.cameraRef,{visible:true});
+    s.cameraKey=key;
+}
+
+module.exports={routeCamera,cameraText,layout,boxes,assist,sign,limits,oilLevel,digitAtlas,build,gear,trip,auxiliary,FS,sample,setRpm,rpmStep,stopRpm,
     turnCard:Classic.turnCard,shade:Classic.shade,media:Classic.media};

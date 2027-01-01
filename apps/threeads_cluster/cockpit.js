@@ -23,7 +23,7 @@ class Cockpit {
         this.now = now;
         this.extra = new Extra.Monitor(signals, now);
         this.counts = {};
-        this.speedRaw = this.limRaw = null;
+        this.speedRaw = this.limRaw = this.dassCode = null;
         this.stop();
     }
     stop() {
@@ -38,7 +38,7 @@ class Cockpit {
         }
         if (!this.enabled) {
             this.counts = { packets: 0, rpm: 0, oil: 0 };
-            this.speedRaw = this.limRaw = null;
+            this.speedRaw = this.limRaw = this.dassCode = null;
             this.enabled = true;
         }
         if (metric !== this.metric) this.value = null;
@@ -63,8 +63,12 @@ class Cockpit {
         this.hasLdm = !!data && (data.ldmIconId !== undefined || data.ldmIconState !== undefined);
         this.value = v;
     }
+    // For the parked diagnostic screen only. A past code never feeds the renderer.
+    observeDass(request) {
+        if (this.enabled && request) this.dassCode = { raw: request.raw, unit: request.unit };
+    }
     report() {
-        return { enabled: this.enabled, counts: Object.assign({}, this.counts), speedRaw: this.speedRaw, limRaw: this.limRaw };
+        return { enabled: this.enabled, counts: Object.assign({}, this.counts), speedRaw: this.speedRaw, limRaw: this.limRaw, dassCode: this.dassCode };
     }
     view(connected, scale, lateral, fallback) {
         if (!this.enabled) return null;

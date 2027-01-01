@@ -43,6 +43,17 @@ function classify(v) {
     return warn ? 'warning' : sld === 2 ? 'active' : 'standby';
 }
 
+// The Boolean unit has no documented polarity. Keep it with its own code,
+// never with the primary display's scale. No setpoint from a hidden request.
+function requested(v, state) {
+    if (state !== 'active' && state !== 'standby') return null;
+    const r = v.dispRequestedSpeed, n = v.valueRequestedSpeed;
+    if (code(r.dispRequestedSpeedStatus, REQUEST) !== (state === 'active' ? 2 : 1) ||
+        typeof r.unitOfRequestedSpeedValue !== 'boolean' || !Number.isInteger(n) ||
+        n < 30 || n > 2600) return null;
+    return { raw: n, unit: r.unitOfRequestedSpeedValue ? 1 : 0 };
+}
+
 function indication(state) {
     return state === 'active' || state === 'standby' || state === 'warning' ? { mode: 'LIM', state } : null;
 }
@@ -83,9 +94,11 @@ class Monitor {
                 }
                 // A repeated frame is not a new measurement. Conflicting
                 // content under the same counter clears the badge immediately.
-                const prev = s.sample;
+                const prev = s.sample, request = requested(v, state);
                 if (prev && prev.count === count) {
-                    if (state !== prev.state && prev.state !== 'stale') prev.state = 'invalid';
+                    if (prev.state !== 'stale' && state !== prev.state) prev.state = 'invalid';
+                    const old = prev.request;
+                    if (old && (!request || request.raw !== old.raw || request.unit !== old.unit)) prev.request = null;
                     return;
                 }
                 // While the previous UInt16 counter is fresh, reject a
@@ -95,7 +108,7 @@ class Monitor {
                     prev.state = 'invalid';
                     return;
                 }
-                s.sample = { state, at, count };
+                s.sample = { state, at, count, request };
             });
             s.ready = true;
         } catch (e) {
@@ -115,6 +128,19 @@ class Monitor {
         const age = this.now() - s.sample.at;
         if (!Number.isFinite(age) || age < 0 || age >= TTL) s.sample.state = 'stale';
         return s.sample.state;
+    }
+    // A unit change or a new connection requires a fresh sample. A preset
+    // represents the user's two-point check on this source and unit only.
+    request() {
+        const state = this.status();
+        return state === 'active' || state === 'standby' ? this.session.sample.request || null : null;
+    }
+    selected(panel, preset, metric) {
+        const r = this.request();
+        if (!metric || !r || !panel || panel.mode !== 'LIM' || panel.state !== this.status()) return null;
+        const k = preset === 'whole' + r.unit ? 1 : preset === 'tenths' + r.unit ? 10 : 0;
+        const n = k && r.raw / k;
+        return Number.isInteger(n) && n >= 30 && n <= 260 ? n : null;
     }
     sync(enabled) {
         if (enabled !== true) { this.stop(); return null; }

@@ -216,6 +216,8 @@ class Theme extends EventEmitter {
             this.setLateral(null);
             this.setCockpit(null);
             if (this.msport) {
+                this.setRouteCamera(null);
+                if (this.sport) this.sport.cameraFailed = false;
                 this._hideTrack();
                 this._resetPanel();
             }
@@ -472,6 +474,7 @@ class Theme extends EventEmitter {
     /** 0.9.0: which warning is shown (warn.js view(): null or { level, text, fresh, more }). */
     setWarn(w) {
         this.warnIn = w || null;
+        if (w && this.msport) this.setRouteCamera(null);
         if (this.fixed) this.scene.media(this);
         // 0.20.1: an open door is written under the car while the engine is off, not here too
         if (w && w.door && this.carSt && this.carSt.mode === 'stopped') w = w.more ? w.cc || null : null;
@@ -540,6 +543,11 @@ class Theme extends EventEmitter {
 
     _panelEvent(ref, state) {
         if (!ref) return;
+        if (this.sport && ref === this.sport.cameraRef && state === 'error') {
+            this.setRouteCamera(null);
+            this.sport.cameraFailed = true;
+            return;
+        }
         const s = this.panelState, r = this.refs;
         const fontError = state === 'error' && (ref === this.trackAtlas || (this.fontRefs && ref === this.fontRefs.small));
         let key;
@@ -591,6 +599,13 @@ class Theme extends EventEmitter {
         }
         if (!this.coKeys[key]) cr.set(ref, { visible: true });
         this.coKeys[key] = id;
+    }
+
+    /** M Sport only. Closing the map also clears the event on reconnect. */
+    setRouteCamera(event) {
+        if (!this.msport) return;
+        this.scene.routeCamera(this, this.open && !this.quarantine && !this.carSt &&
+            this.phone !== false && this.ready !== false && !this.bcCentered && !this.warnIn ? event : null);
     }
 
     /** Keep optional indicators outside the speed, gear, warnings and map guidance. */
@@ -1550,6 +1565,7 @@ class Theme extends EventEmitter {
             this.backingShown && this.mapIn && !!this.hosting && this.hosting.state === 'live';
         if (want !== this.open) {
             this.open = want;
+            if (!want && this.msport) this.setRouteCamera(null);
             this._shape();
             this.emit('window', want);
         }

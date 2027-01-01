@@ -10,6 +10,10 @@ const FIELDS = {
     P: ['active', 'title', 'noText', 'trackShown', 'trackRefused'],
     B: ['display', 'wheelField', 'ldmField', 'split', 'combined', 'legacy', 'legacyWheel', 'legacyLim', 'directDass', 'directLegacy'],
     R: ['wheelShown', 'wheelRefused', 'cruiseShown', 'cruiseRefused', 'limInvalid', 'limStale'],
+    C: ['enabled', 'requests', 'replies', 'populated', 'points', 'sections', 'errors', 'fallback', 'drawn', 'refused'],
+    W: ['missing', 'invalid', 'off', 'lines', 'wheel', 'hands', 'splitWheel', 'combinedWheel'],
+    H: ['missing', 'invalid', 'off', 'standby', 'lane', 'object', 'unhandled', 'stale', 'down', 'conflict', 'used'],
+    Q: ['primaryCode', 'dassCode', 'primaryShown', 'dassShown'],
     M: ['menu', 'player', 'empty', 'visible', 'bc', 'warning'],
     L: ['off', 'sli', 'dass', 'camera', 'nonMetric', 'shown'],
     S: ['down', 'stale', 'accepted', 'none', 'end', 'extra', 'unsure', 'unit', 'code', 'data'],
@@ -32,6 +36,21 @@ class PanelDiag {
             FIELDS[group].forEach(k => { this[group][k] = 0; });
         });
     }
+    cameraSample(stats, on, s) {
+        if (!stats) return;
+        if (on) this.C.enabled++;
+        const prev = this.lastCamera;
+        this.lastCamera = {};
+        for (const k of ['requests', 'replies', 'populated', 'points', 'sections', 'errors']) {
+            const n = stats[k];
+            if (!Number.isSafeInteger(n) || n < 0) continue;
+            if (prev && n >= prev[k]) this.C[k] += n - prev[k];
+            this.lastCamera[k] = n;
+        }
+        if (on && stats.fallback) this.C.fallback++;
+        if (s && s.cameraKey) this.C.drawn++;
+        if (s && s.cameraFailed) this.C.refused++;
+    }
     sample(input, now) {
         const t = input.theme, source = input.source, mode = input.mode;
         this.M[source === 'menu' || source === 'player' ? source : source === 'carplay' ? 'player' : 'empty']++;
@@ -48,6 +67,14 @@ class PanelDiag {
         if (t && t.msport) {
             this.sport = true;
             const layers = input.layers || {}, links = input.sport || {};
+            this.cameraSample(input.cameras, input.camerasOn, t.sport);
+            if (FIELDS.W.slice(0, 6).indexOf(links.primaryState) >= 0) this.W[links.primaryState]++;
+            if (links.splitState === 'wheel' || links.splitState === 'hands') this.W.splitWheel++;
+            if (links.combinedState === 'wheel' || links.combinedState === 'hands') this.W.combinedWheel++;
+            if (FIELDS.H.slice(0, 9).indexOf(links.lsaState) >= 0) this.H[links.lsaState]++;
+            if (links.lsaConflict) this.H.conflict++;
+            if (links.wheelSource === 'lsa') this.H.used++;
+            if (input.dassCode) this.Q.dassCode++;
             if (input.direct) this.P.active++;
             if (source === 'carplay') this.P.title++;
             if (layers.track === 'noText') this.P.noText++;
@@ -74,6 +101,7 @@ class PanelDiag {
             const c = input.cockpit, v = c && c.value, a = this.A;
             if (c && c.enabled && c.mode !== 'report') a.enabled++;
             if (v) a.fresh++;
+            if (v && v.mode === 'LIM' && v.speedMetric) this.Q.primaryCode++;
             if (t.lateralKey) {
                 a.wheel++;
                 if (input.wheelSource === 'split' || input.wheelSource === 'combined') a.dassWheel++;
@@ -85,7 +113,11 @@ class PanelDiag {
                 if (row.mode !== 'LIM') return;
                 a.lim++;
                 if (row.state === 'select') a.select++;
-                if (row.speed) a.number++;
+                if (row.speed) {
+                    a.number++;
+                    if (links.mode === 'dass' || !v || !c.hasLdm) this.Q.dassShown++;
+                    else this.Q.primaryShown++;
+                }
                 else if (links.mode === 'legacy') return;
                 else if (links.mode === 'dass' || !v || !c.hasLdm) {
                     if (input.lim === row.state) a.dassOnly++;
@@ -114,8 +146,8 @@ class PanelDiag {
         v[diff === 0 ? 'equal' : diff === 1 ? 'plusOne' : diff === -1 ? 'minusOne' : 'other']++;
     }
     text() {
-        return Object.keys(FIELDS).filter(g => ((g !== 'N' && g !== 'T') || FIELDS[g].some(k => this[g][k])) &&
-            (g !== 'D' || this.L.dass) && (this.sport || 'GAPBR'.indexOf(g) < 0))
+        return Object.keys(FIELDS).filter(g => ('NTCWHQ'.indexOf(g) < 0 || FIELDS[g].some(k => this[g][k])) &&
+            (g !== 'D' || this.L.dass) && (this.sport || 'GAPBRCWHQ'.indexOf(g) < 0))
             .map(g => g + ' ' + FIELDS[g].map(k => Math.min(999999, this[g][k])).join(',')).join('\n');
     }
 }

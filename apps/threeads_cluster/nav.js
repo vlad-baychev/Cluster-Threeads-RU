@@ -47,6 +47,7 @@
  */
 
 
+const RouteCamera = require('./route_camera');
 const STALE_MS = 3000;       // a turn or lanes older than this aren't shown
 // A text-only fallback can outlast an individual arrow only with repeated
 // progress at the same route position. Never extend the life of an arrow.
@@ -682,6 +683,9 @@ function Tracker(metric) {
         failed(err) { lastErr = String(err); },
         routing: routing,
         generation: () => generation,
+        // A provider name alone can outlive a cancelled phone route.
+        cameraRoute: (askedAt) => route.carplay === true && route.provider === 'CAR_PLAY' &&
+            !phonesMismatch(route) && (askedAt === undefined || askedAt > route.resetAt) ? generation : null,
         /** The next turn, with its lanes, or null. Phone turns first, then BMW's own. */
         current(now) {
             // BMW's own turn is only sent when it changes (standing at the lights it doesn't): fresh while its
@@ -764,13 +768,18 @@ const EVENT_LIST = { iface: 'de.bmw.infotainment.navigation.guiding.GuidanceEven
 // two in a row wait CALL_BACKOFF_MS; FAILS_RECONNECT in a row drop the connection, made again after PROXY_RETRY_MS
 // (a provider gone for good holds the shared native queue)
 const QUERY_MS = 1000, PROXY_RETRY_MS = 30000, CALL_BACKOFF_MS = 2000, FAILS_RECONNECT = 5;
-/** The request: one view from the car's position (CCP), six events, turns, lanes, keep-left/right and destinations. */
-function eventQuery() {
-    return { viewConfigs: [{
+/** Keep all six turn slots. A second view shares the same read-only query when cameras are enabled. */
+function eventQuery(cameras) {
+    const turns = {
         viewport: { startPoint: { anchorPoint: { standardReferencePoint: 'CCP' }, offsets: [] }, maxElementCount: 6, endPoints: [],
             includedTypes: ['INCLUDE_ACTIVE_MANEUVERS', 'INCLUDE_LANE_GUIDINGS', 'INCLUDE_ALONG_MAIN_ROAD', 'INCLUDE_DESTINATIONS'] },
         options: [], minimumUpdateIntervalMs: 1000, segmentItemRasterLength: 100,
-    }] };
+    };
+    const viewConfigs = [turns];
+    if (cameras) viewConfigs.push(Object.assign({}, turns, {
+        viewport: Object.assign({}, turns.viewport, { includedTypes: ['INCLUDE_SPEED_CAMERA'] }),
+    }));
+    return { viewConfigs: viewConfigs };
 }
 
 /**
@@ -843,14 +852,24 @@ function probe(ctx, note, tap, opts) {
         if (!elProxy && now - proxyFailedAt < PROXY_RETRY_MS) return;
         asking = true;
         const askedAt = now;
+        const camera = opts && opts.routeCamera;
+        let requested = false;
         Promise.resolve().then(() => {
             if (elProxy) return elProxy;
             return ctx.signals.proxy(EVENT_LIST.iface, EVENT_LIST.inst).then((p) => { elProxy = p; note('events connected'); return p; },
                 (e) => { proxyFailedAt = mono(); throw e; });
-        }).then((p) => ctx.signals.call(p, EVENT_LIST.method, eventQuery(), 900)).then((reply) => {
+        }).then((p) => {
+            if (stopped) return;
+            requested = camera && camera.request(askedAt);
+            return ctx.signals.call(p, EVENT_LIST.method, eventQuery(requested), 900);
+        }).then((reply) => {
+            if (stopped) return;
             elErr = ''; callFails = 0;
             tapped('events', 'reply', reply, askedAt);
+            if (requested) camera.receive(reply, mono());
         }).catch((e) => {
+            if (stopped) return;
+            if (requested) camera.receive(null, mono());
             const m = String(e && e.message || e).slice(0, 200);
             if (elProxy) {
                 callFailedAt = mono();
@@ -946,7 +965,8 @@ function start(ctx, log, opts) {
             T.field(src, name, v, now);
         } catch (e) { note('error ' + e); }
     };
-    const P = probe(ctx, note, tap, { wanted: opts && opts.wanted, routing: () => T.routing(), onInitial: availability });
+    const camera = RouteCamera.create(opts && opts.cameras, T.cameraRoute, STALE_MS);
+    const P = probe(ctx, note, tap, { wanted: opts && opts.wanted, routing: () => T.routing(), onInitial: availability, routeCamera: camera });
     return {
         tap: tap,
         view(mode) {
@@ -961,10 +981,12 @@ function start(ctx, log, opts) {
         },
         routing: () => T.routing(),
         generation: () => T.generation(),
+        camera: () => camera.current(mono()),
+        cameraStats: camera.stats,
         health: () => Object.assign({}, health),
         projectedAvailable: () => projected,
         queryFailed: () => !!T.error(),
-        stop() { P.stop(); },
+        stop() { camera.stop(); P.stop(); },
     };
 }
 

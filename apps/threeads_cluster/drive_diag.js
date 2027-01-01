@@ -17,7 +17,10 @@ function snapshot(read) {
         const k = row[0];
         counts[k] = Number.isSafeInteger(src[k]) && src[k] >= 0 ? src[k] : 0;
     }));
-    return { enabled: data.enabled === true, counts,
+    const d = data.dassCode;
+    const dass = d && (d.unit === 1 || d.unit === 0) && Number.isInteger(d.raw) && d.raw >= 30 && d.raw <= 2600 ?
+        'D' + d.unit + '  ' + d.raw : null;
+    return { enabled: data.enabled === true, counts, dass,
         lim: Number.isInteger(data.limRaw) && data.limRaw > 0 && data.limRaw < 65535 ? data.limRaw : null,
         raw: Number.isInteger(data.speedRaw) && data.speedRaw >= 0 && data.speedRaw < 65535 ? data.speedRaw : '—' };
 }
@@ -29,6 +32,7 @@ function report(read) {
 }
 
 function raw(s) {
+    if (s.dass) return 'LIM · последние коды   BMW  ' + (s.lim || '—') + '     ' + s.dass;
     return s.lim ? 'LIM · последний код BMW   ' + s.lim : 'Круиз · последний код BMW   ' + s.raw;
 }
 

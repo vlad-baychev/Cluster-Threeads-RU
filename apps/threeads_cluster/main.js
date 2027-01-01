@@ -203,17 +203,23 @@ function engine(ctx) {
                 if (mark) fs.writeFileSync(mark, ver);
             } catch (e) { log.info('Android Auto fields: ' + String(e && e.message || e).slice(0, 120)); }
         }
+        function camerasOn() {
+            return !!(theme && theme.msport && st.on && st.ready && st.drive !== false && !st.quarantine &&
+                !car.demoActive && settings.get('demo') !== 'on' && settings.get('msportCameras') === 'on' &&
+                carplayOn !== false && !st.aa);
+        }
         const reports = new NavReport.Session({ dataDir: ctx.dataDir, mono: nav.mono,
             panelSample: () => ({
                 source: media.source, direct: !!directPlayer.player, sport: sportSources.detail,
                 layers: theme && theme.msport && theme.panelLayers && theme.panelLayers(), theme, mode: settings.get('cameraLimit'),
                 metric: metric(), display: display.session, dass: bmw.session,
                 gear: gear && gear.status(), cockpit, lim: limDass.status(),
+                dassCode: !!limDass.request(), cameras: directions.cameraStats(), camerasOn: camerasOn(),
                 wheelSource: sportSources.detail ? sportSources.detail.wheelSource : lateral.summary && lateral.summary.mode
             }),
             projected: () => directions.projectedAvailable(),
             sample: () => NavReport.capture(st, theme, directions.health(), directions.routing(), carplayOn, settings.get('demo') === 'on') });
-        const directions = nav.start(ctx, log, { wanted: () => st.on || hudOn(),
+        const directions = nav.start(ctx, log, { wanted: () => st.on || hudOn(), cameras: camerasOn,
             onMetric: (code) => reports.metric(code), onField: (src, name, v) => {
             if (src === 'carplay' && name === 'entryButtonSetup') {
                 const on = Number(v) > 0;
@@ -732,6 +738,7 @@ function engine(ctx) {
                 }
                 theme.setReady(phoneKeeps ? true : drive === false && !leaving ? true : drive);
                 theme.tick();
+                if (theme.msport) theme.setRouteCamera(directions.camera());
                 if (n % 4 === 0 && bcOn()) flowTick(Date.now());
                 if (n % 8 === 0) coverTick();
                 if (++n % 2) return;     // the card: twice per second
@@ -792,6 +799,10 @@ function engine(ctx) {
         let lastKey = themeKey();
         settings.onChange((key) => {
             if (key === 'demo') resetGear();
+            if ((key === 'demo' || key === 'msportCameras') && theme && theme.msport) {
+                directions.camera(); // invalidate any pending sample while disabled
+                theme.setRouteCamera(null);
+            }
             if (MapControls.isPositionKey(key)) {
                 if (theme && style() === 'threeads' && key === L.mapPositionKey(settings.get('mapsize'))) theme.setMapPosition(settings.get(key));
                 return;
@@ -821,8 +832,7 @@ function engine(ctx) {
                 reports.panel.compare(kind, event, valid ? car.speedSample.value : null, nav.mono() - st.speedAt);
             }
             cockpit.read(event);
-            // Distinguish a missing field from an explicit OFF or a malformed
-            // wheel snapshot. Only the missing field can trigger auto fallback.
+            if (theme && theme.msport) return Lateral.displaySample(event);
             return Lateral.display(event) || (event && event.trafficJamAssist !== undefined ? {} : null);
         });
         const lateral = new Lateral.Monitor(ctx.signals, nav.mono);
@@ -854,11 +864,11 @@ function engine(ctx) {
             const info = active ? settings.get('driverInfo') : 'off';
             const liveSport = !!(active && theme.msport && !car.demoActive && settings.get('demo') !== 'on');
             const bar = liveSport && info !== 'report' ? settings.get('msportBar') : 'manual';
-            const top = bar === 'bmw' || bar === 'dass' || bar === 'legacy';
+            const top = bar === 'bmw' || bar === 'dass' || bar === 'legacy' || bar === 'lsa';
             let assist = active ? settings.get('lateral') : 'off';
             if (bar === 'dass') assist = 'split';
             if (bar === 'legacy') assist = 'off';
-            const autoWheel = bar === 'bmw' && assist === 'off';
+            const autoWheel = bar === 'lsa' || (bar === 'bmw' && assist === 'off');
             if (autoWheel) assist = 'display';
             const expanded = cockpit.enable(top && info === 'off' ? 'strip' : info, metric());
             const dass = bmw.sync(mode === 'dass' ? 'dass' : 'off');
@@ -878,12 +888,14 @@ function engine(ctx) {
             }
             const wheel = lateral.sync(assist, shared);
             const fallback = limDass.sync(bar !== 'legacy' && (top || (liveSport && info === 'panel')));
+            const request = limDass.request();
+            if (liveSport && request) cockpit.observeDass(request);
             const displayAge = nav.mono() - cockpit.at;
             const recent = shared && shared.connected && cockpit.value && displayAge >= 0 && displayAge < STALE_MS;
             const picked = sportSources.pick(top ? bar : null, shared, lateral, wheel, fallback, {
                 hasLdm: !!(recent && cockpit.hasLdm),
                 dassSample: !!(limDass.session && limDass.session.sample && limDass.status() !== 'stale')
-            }, autoWheel, comparing);
+            }, autoWheel, comparing && liveSport);
             const symbol = picked.symbol;
             const view = cockpit.view(shared && shared.connected, settings.get('setSpeedScale'), symbol, picked.lim);
             if (view && picked.direct) {
@@ -893,6 +905,16 @@ function engine(ctx) {
                 view.state = picked.lim && picked.lim.state;
                 view.speed = view.speedTone = view.bars = view.target = null;
                 view.arrowLeft = view.arrowRight = null;
+            }
+            // Only a badge supplied by this same DASS event can use its code.
+            // Legacy, a primary OFF and a primary LIM never borrow its number.
+            if (liveSport && view && fallback && picked.lim === fallback &&
+                (bar === 'dass' || !cockpit.value || !cockpit.hasLdm)) {
+                const n = limDass.selected(view, settings.get('dassLimScale'), metric());
+                if (n !== null) {
+                    view.speed = n;
+                    view.speedTone = view.state === 'active' ? 'green' : 'grey';
+                }
             }
             if (theme) {
                 theme.setLateral(symbol);
@@ -1032,7 +1054,7 @@ function engine(ctx) {
             const selected = style();
             const heading = selected === 'msport' ? 'M Sport' : tr(selected === 'classic' ? 'Classic' : 'Cluster theme');
             cv.text(heading, 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
-            const cam = cameraStatus(), assist = lateral.status(lang() === 'ru');
+            const cam = cameraStatus(), assist = sportSources.status(lang() === 'ru') || lateral.status(lang() === 'ru');
             const detail = (msg, y) => cv.text(msg, W * 0.59, y, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
             if (cam) detail(cam, assist ? 45 : 67);
             if (assist) detail(assist, cam ? 80 : 67);
