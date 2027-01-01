@@ -20,6 +20,22 @@ function lightDistance(event) {
     return i > 0 && i < DIST.length ? metres(i) : null;
 }
 
+// Settings are evaluated on every tick so disabling alerts tears down both
+// subscriptions. Unknown values never enable an additional source.
+function sources(mode) {
+    const gps = mode === 'speedcam' || mode === 'combined';
+    const map = mode === 'map' || mode === 'combined';
+    return { gps, map, enabled: mode === 'on' || gps || map };
+}
+
+function status(mode, metric, state) {
+    const active = sources(mode);
+    if (!active.enabled) return 'Камеры и светофоры выключены';
+    if (!metric) return 'Камеры и светофоры · нужны км/ч';
+    if (!active.gps) return (active.map ? 'CarPlay и карта BMW' : 'CarPlay и дисплей BMW') + ' · база SpeedCAM выключена';
+    return 'SpeedCAM · ' + (state || 'ожидание карты');
+}
+
 class RoadAlerts {
     constructor(now) { this.now = now; this.clear(); }
     clear() { this.sample = null; this.received = false; }
@@ -43,4 +59,4 @@ class RoadAlerts {
             this.received ? 'нет дистанции' : 'нет уведомлений');
     }
 }
-module.exports = { RoadAlerts, lightDistance };
+module.exports = { RoadAlerts, lightDistance, sources, status };

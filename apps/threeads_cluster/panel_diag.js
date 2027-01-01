@@ -11,6 +11,10 @@ const FIELDS = {
     B: ['display', 'wheelField', 'ldmField', 'split', 'combined', 'legacy', 'legacyWheel', 'legacyLim', 'directDass', 'directLegacy'],
     R: ['wheelShown', 'wheelRefused', 'cruiseShown', 'cruiseRefused', 'limInvalid', 'limStale'],
     C: ['enabled', 'requests', 'replies', 'populated', 'points', 'sections', 'errors', 'fallback', 'drawn', 'refused'],
+    // Local counts only. No fixes, map/link IDs, headings, speeds or point IDs.
+    X: ['off', 'on', 'map', 'speedcam', 'combined', 'open', 'metric', 'permitted'],
+    Y: ['loaded', 'failed', 'ready', 'demo', 'speed', 'received', 'road', 'valid', 'confirmed', 'stopped', 'hit', 'held'],
+    Z: ['ready', 'frame', 'matched', 'camera', 'light', 'display', 'lightShown'],
     W: ['missing', 'invalid', 'off', 'lines', 'wheel', 'hands', 'splitWheel', 'combinedWheel'],
     H: ['missing', 'invalid', 'off', 'standby', 'lane', 'object', 'unhandled', 'stale', 'down', 'conflict', 'used'],
     Q: ['primaryCode', 'dassCode', 'primaryShown', 'dassShown'],
@@ -51,6 +55,18 @@ class PanelDiag {
         if (s && s.cameraKey) this.C.drawn++;
         if (s && s.cameraFailed) this.C.refused++;
     }
+    roadSample(road, sport) {
+        if (!road) return;
+        const x = this.X;
+        if (typeof road.mode === 'string' && FIELDS.X.slice(0, 5).indexOf(road.mode) >= 0) x[road.mode]++;
+        if (road.open) x.open++;
+        if (road.metric) x.metric++;
+        if (road.permitted) x.permitted++;
+        for (const k of FIELDS.Y) if (road.gps && road.gps[k] === true) this.Y[k]++;
+        for (const k of FIELDS.Z.slice(0, 5)) if (road.map && road.map[k] === true) this.Z[k]++;
+        if (road.display) this.Z.display++;
+        if (sport && sport.lightKey) this.Z.lightShown++;
+    }
     sample(input, now) {
         const t = input.theme, source = input.source, mode = input.mode;
         this.M[source === 'menu' || source === 'player' ? source : source === 'carplay' || source === 'list' ? 'player' : 'empty']++;
@@ -68,6 +84,7 @@ class PanelDiag {
             this.sport = true;
             const layers = input.layers || {}, links = input.sport || {};
             this.cameraSample(input.cameras, input.camerasOn, t.sport);
+            this.roadSample(input.road, t.sport);
             if (FIELDS.W.slice(0, 6).indexOf(links.primaryState) >= 0) this.W[links.primaryState]++;
             if (links.splitState === 'wheel' || links.splitState === 'hands') this.W.splitWheel++;
             if (links.combinedState === 'wheel' || links.combinedState === 'hands') this.W.combinedWheel++;
@@ -146,8 +163,8 @@ class PanelDiag {
         v[diff === 0 ? 'equal' : diff === 1 ? 'plusOne' : diff === -1 ? 'minusOne' : 'other']++;
     }
     text() {
-        return Object.keys(FIELDS).filter(g => ('NTCWHQ'.indexOf(g) < 0 || FIELDS[g].some(k => this[g][k])) &&
-            (g !== 'D' || this.L.dass) && (this.sport || 'GAPBRCWHQ'.indexOf(g) < 0))
+        return Object.keys(FIELDS).filter(g => ('NTCWHQXYZ'.indexOf(g) < 0 || FIELDS[g].some(k => this[g][k])) &&
+            (g !== 'D' || this.L.dass) && (this.sport || 'GAPBRCWHQXYZ'.indexOf(g) < 0))
             .map(g => g + ' ' + FIELDS[g].map(k => Math.min(999999, this[g][k])).join(',')).join('\n');
     }
 }

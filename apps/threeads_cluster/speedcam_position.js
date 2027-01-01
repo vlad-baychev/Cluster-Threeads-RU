@@ -4,8 +4,19 @@
 const SERVICE = 'de.bmw.infotainment.navigation.positioning.Positioning';
 const FIX_MS = 2000, START_MS = 10000, READ_MS = 1500, MODE_MS = 15000;
 const RETRY_MS = 3000;
+const HOLD_MS = 30000;
 
-function clear(s) { s.point = null; s.confirmed = false; }
+function clear(s) { s.point = null; s.confirmed = false; s.motion = null; }
+function fresh(now, at) { return now >= at && now - at < FIX_MS; }
+function consistent(a, b) { return Math.abs((a - b + 540) % 360 - 180) <= 20; }
+function canHold(s, now) {
+    return s.motion && now >= s.motion.at && now - s.motion.at < HOLD_MS;
+}
+function recentPoint(s, now) {
+    const p = s.point;
+    return p && (fresh(now, p.at) ||
+        (s.speed === 0 && canHold(s, now) && fresh(now, p.stillAt)));
+}
 function onRoad(v) {
     return v && (v.status === 'ON_ROAD' || v.status === 1 || v.status === '1');
 }
@@ -31,18 +42,32 @@ function receive(s, v, now) {
         !(now >= s.tick && now - s.tick < FIX_MS)) return clear(s);
     const p = s.point;
     if (p && now < p.at) return clear(s);
-    if (p && p.lat === v.latitude && p.lon === v.longitude) return;
+    const recent = recentPoint(s, now);
+    if (p && p.lat === v.latitude && p.lon === v.longitude) {
+        // A live repeat can corroborate a stop, never establish motion or
+        // renew the last distinct position for the next moving search.
+        if (!recent || !consistent(v.heading, p.heading)) return clear(s);
+        if (s.speed === 0 && s.confirmed && canHold(s, now)) {
+            if (!consistent(v.heading, s.motion.heading)) return clear(s);
+            p.stillAt = now;
+            p.heading = v.heading % 360;
+        }
+        return;
+    }
     s.confirmed = false;
-    if (p && now - p.at < FIX_MS) {
+    if (!recent) s.motion = null;
+    if (recent) {
         const rad = Math.PI / 180;
         const north = (v.latitude - p.lat) * 111320;
         const east = (v.longitude - p.lon) * 111320 * Math.cos((v.latitude + p.lat) * rad / 2);
         const metres = Math.sqrt(north * north + east * east);
-        const travel = Math.max(s.speed, p.speed) * (now - p.at) / 3600;
+        const travel = Math.max(s.speed, p.stillAt === undefined ? p.speed : 0) *
+            (now - (p.stillAt === undefined ? p.at : p.stillAt)) / 3600;
         // Allow small corrections to the road match, reject jumps and a
         // substantial displacement opposite to the reported heading.
         const forward = north * Math.cos(v.heading * rad) + east * Math.sin(v.heading * rad);
         if (now === p.at || metres > 15 + 1.8 * travel || forward < -10) return clear(s);
+        if (s.speed < 5 && s.motion && (forward < -3 || !consistent(v.heading, s.motion.heading))) return clear(s);
         s.confirmed = true;
     }
     s.point = { lat: v.latitude, lon: v.longitude, heading: v.heading % 360, speed: s.speed, at: now };
@@ -122,6 +147,16 @@ class Position {
         if (!s.point) return 'нет надёжной позиции';
         return s.confirmed ? 'GPS есть' : 'ожидание движения';
     }
+    diagnostics() {
+        const s = this.session || {}, now = this.now();
+        const ready = !!s.ready && s.up !== false && typeof s.demo === 'boolean' &&
+            fresh(now, s.tick) && now >= s.modeAt && now - s.modeAt < MODE_MS + READ_MS;
+        const speed = Number.isFinite(s.speed) && fresh(now, s.tick);
+        const received = fresh(now, s.received);
+        const valid = !!(ready && !s.demo && speed && received && recentPoint(s, now));
+        return { ready, demo: ready && s.demo, speed, received, road: received && s.road === true,
+            valid, confirmed: valid && s.confirmed, stopped: speed && s.speed < 5 };
+    }
     sync(enabled, speed) {
         if (enabled !== true) { this.stop(); return null; }
         const now = this.now();
@@ -142,11 +177,13 @@ class Position {
         if (!s.ready || s.up === false) return null;
         if (!s.read && (s.demo === undefined || now - s.modeAt >= MODE_MS)) this.readMode(s);
         const p = s.point;
-        if (s.speed === null || s.demo !== false || !p || now < p.at || now - p.at >= FIX_MS) {
+        if (s.speed === null || s.demo !== false || !recentPoint(s, now)) {
             clear(s);
             return null;
         }
         if (!s.confirmed) return null;
+        if (s.speed >= 5) s.motion = { at: p.at, heading: p.heading };
+        else if (!canHold(s, now) || !consistent(p.heading, s.motion.heading)) return null;
         this.delay = RETRY_MS;
         return { lat: p.lat, lon: p.lon, heading: p.heading, speed: s.speed, at: p.at };
     }

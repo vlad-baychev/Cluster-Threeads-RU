@@ -116,7 +116,8 @@ function engine(ctx) {
         const logFirst = (k, v) => { if (!firstRaw[k]) { firstRaw[k] = true; log.info(k + ': first raw ' + String((() => { try { return JSON.stringify(v); } catch (e) { return String(v); } })()).slice(0, 160)); } };
         const cockpit = new Cockpit.Cockpit(ctx.signals, nav.mono);
         const LimCheck = require('./lim_check');
-        const ahead = new (require('./road_alerts').RoadAlerts)(nav.mono);
+        const roadAlerts = require('./road_alerts');
+        const ahead = new roadAlerts.RoadAlerts(nav.mono);
         const roadMap = new (require('./road_map').RoadMap)(ctx.signals, nav.mono);
         const cameraDB = require('./speedcam');
         const speedCam = new cameraDB.SpeedCam(ctx.signals, nav.mono);
@@ -224,8 +225,15 @@ function engine(ctx) {
         }
         function camerasOn() {
             return !!(theme && mapRecovery && st.on && st.ready && st.drive !== false && !st.quarantine &&
-                !car.demoActive && settings.get('demo') !== 'on' && ['on', 'map', 'speedcam'].includes(settings.get('msportCameras')) &&
+                !car.demoActive && settings.get('demo') !== 'on' && roadAlerts.sources(settings.get('msportCameras')).enabled &&
                 carplayOn !== false && !st.aa);
+        }
+        function localRoadAllowed() {
+            return !!(theme && mapRecovery && theme.open && st.on && st.ready && st.drive !== false &&
+                !st.quarantine && !car.demoActive && settings.get('demo') !== 'on' && metric());
+        }
+        function roadState() {
+            return roadAlerts.status(settings.get('msportCameras'), metric(), speedCam.state);
         }
         const reports = new NavReport.Session({ dataDir: ctx.dataDir, mono: nav.mono,
             panelSample: () => ({
@@ -233,6 +241,11 @@ function engine(ctx) {
                 layers: theme && theme.msport && theme.panelLayers && theme.panelLayers(), theme, mode: settings.get('cameraLimit'),
                 metric: metric(), display: display.session, dass: bmw.session,
                 gear: gear && gear.status(), cockpit, lim: limDass.status(),
+                road: !mapRecovery ? null : {
+                    mode: settings.get('msportCameras'), open: !!(theme && theme.open),
+                    metric: metric(), permitted: localRoadAllowed(), gps: speedCam.diagnostics(),
+                    map: roadMap.diagnostics(), display: !!ahead.current(true)
+                },
                 dassCode: !!limDass.request(), cameras: directions.cameraStats(), camerasOn: camerasOn(),
                 wheelSource: sportSources.detail ? sportSources.detail.wheelSource : lateral.summary && lateral.summary.mode
             }),
@@ -765,7 +778,12 @@ function engine(ctx) {
             // The detailed host reason is already logged. Placement alone does not confirm video.
             theme.on('hosting', (h) => { st.map = theme.open ? 'in panel' : h.state; render(); });
             // 0.22.4: in the log too (issue #1: whether the window opened could not be told from a QR log)
-            theme.on('window', (open) => { if (!open) speedCam.stop(); st.map = open ? 'in panel' : 'gone'; log.info('map window: ' + (open ? 'open' : 'closed')); render(); });
+            theme.on('window', (open) => {
+                if (!open) { speedCam.stop(); roadMap.stop(); ahead.clear(); }
+                st.map = open ? 'in panel' : 'gone';
+                log.info('map window: ' + (open ? 'open' : 'closed'));
+                render();
+            });
             theme.on('quarantine', (r) => { states.reset(); stopIndicators(); limits.hide(); st.quarantine = r; render(); });
             cr.connect();
             let n = 0;
@@ -815,17 +833,18 @@ function engine(ctx) {
                 if (mapRecovery) {
                     mapRecovery.tick(!car.demoActive && settings.get('demo') !== 'on');
                     const enabled = camerasOn() && metric();
-                    const fallback = roadMap.sync(enabled && !!theme.open && settings.get('msportCameras') === 'map');
+                    const sources = roadAlerts.sources(settings.get('msportCameras'));
+                    const permitted = localRoadAllowed();
+                    const fallback = roadMap.sync(permitted && sources.map);
                     const live = display.displaySnapshot();
                     const light = ahead.current(enabled && live && live.connected);
                     const camera = directions.camera();
                     // The local database needs neither a CarPlay camera event nor an active route.
-                    const gps = settings.get('msportCameras') === 'speedcam' && theme.open && metric() &&
-                        !inactive && !car.demoActive && settings.get('demo') !== 'on';
+                    const gps = permitted && sources.gps;
                     const age = nav.mono() - st.speedAt;
                     const speed = car.speedSample && car.speedSample === st.speedSample && age >= 0 && age < 2000 ?
                         car.speedSample.value : null;
-                    const local = speedCam.sync(!!gps, speed);
+                    const local = speedCam.sync(gps, speed);
                     theme.setRouteCamera(cameraDB.choose(camera, local) || fallback.camera, light || fallback.light);
                 }
                 if (n % 4 === 0 && bcOn()) flowTick(Date.now());
@@ -1162,9 +1181,9 @@ function engine(ctx) {
             const selected = style();
             const heading = MapControls.extraName(selected) || (selected === 'msport' ? 'M Sport' : tr(selected === 'classic' ? 'Classic' : 'Cluster theme'));
             cv.text(heading, 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
-            const gpsMode = MapControls.recoverable(selected) && settings.get('msportCameras') === 'speedcam' && lang() === 'ru';
-            const gpsStatus = !metric() ? 'нужны км/ч' : speedCam.state || 'ожидание карты';
-            const cam = gpsMode ? 'SpeedCAM · ' + gpsStatus : cameraStatus(), assist = sportSources.status(lang() === 'ru') || lateral.status(lang() === 'ru');
+            const showRoad = MapControls.recoverable(selected) && lang() === 'ru';
+            const gpsMode = showRoad && roadAlerts.sources(settings.get('msportCameras')).gps;
+            const cam = gpsMode ? roadState() : cameraStatus(), assist = sportSources.status(lang() === 'ru') || lateral.status(lang() === 'ru');
             const detail = (msg, y) => cv.text(msg, W * 0.59, y, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
             if (cam) detail(cam, assist ? 45 : 67);
             if (assist) detail(assist, cam ? 80 : 67);
@@ -1188,7 +1207,19 @@ function engine(ctx) {
             cv.text(tr('Data sharing: ') + tr(tel.on ? 'on' : 'off') + (tid ? '   id ' + tid.slice(0, 8) : '') + (tel.on ? '   ' + senderLine() : ''),
                 W - 60, 250, 26, t.dim || '#8a96a8', { literal: true, align: 'right' });
             line(cv, t, 305, tr('Speed / rpm'), (st.speed == null ? '--' : Math.round(st.speed) + ' ' + tr('km/h')) + '   ' + (st.rpm == null ? '--' : Math.round(st.rpm) + ' ' + tr('rpm')));
-            line(cv, t, 360, tr('Guidance'), readable(tr(st.card)).slice(0, 60));
+            let guidance = readable(tr(st.card)).slice(0, 60);
+            if (showRoad && !gpsMode) {
+                const hint = settings.get('msportCameras') === 'off' ?
+                    'Камеры и светофоры выключены' : 'База SpeedCAM выключена';
+                cv.text(hint, W - 60, 360, 25, warn, { literal: true, align: 'right' });
+                // Keep the guidance to the left of the mode hint.
+                const fits = s => cv.textWidth ? cv.textWidth(s, 34, { literal: true }) <= 585 : s.length <= 27;
+                if (!fits(guidance)) {
+                    while (guidance.length && !fits(guidance + '…')) guidance = guidance.slice(0, -1);
+                    guidance += '…';
+                }
+            }
+            line(cv, t, 360, tr('Guidance'), guidance);
             const musicStatus = theme && theme.msport && lang() === 'ru' ?
                 Audio.status(theme, media.source, st.media, frontTrack, directPlayer) :
                 tr('cover: ') + (st.cover ? readable(st.cover).slice(0, 60) : st.media && st.media.show ? tr('looking') : tr('nothing playing'));
@@ -1237,8 +1268,9 @@ function engine(ctx) {
                 return data;
             }, {
                 read: () => lights.read(),
-                road: () => !theme || !mapRecovery ? '' : !camerasOn() ? 'Камеры и светофоры · неактивно' :
-                    [directions.cameraStatus(), ahead.status(), roadMap.status()].join('     '),
+                road: () => !theme || !mapRecovery ? '' :
+                    [roadState(), directions.cameraStatus(), ahead.status(), roadMap.status()].join('   '),
+                roadInfo: () => !theme || !mapRecovery ? '' : roadState(),
                 start: () => { if (!hudPanic) lights.start(); },
                 stop: () => lights.stop(),
             });

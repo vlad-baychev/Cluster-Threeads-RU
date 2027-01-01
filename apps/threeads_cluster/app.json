@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Семь тем для ID7. Threeads, «Классика», M Sport, ID8 Road, ID8 Sport Display, ID8 Map view и F90. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.38",
+  "version": "0.22.39",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -382,6 +382,10 @@
         [
           "speedcam",
           "SpeedCAM + CarPlay (GPS)"
+        ],
+        [
+          "combined",
+          "SpeedCAM + BMW map + CarPlay (GPS)"
         ]
       ]
     },

@@ -79,7 +79,8 @@ function panel(ctx, session, read, run, cancel, drive, light) {
             line(s.pending ? PRIVACY : s.reason, 213, 29, t.text);
             line(s.pending ? 'Остановить отправку можно в любой момент.' : s.info, 256, 25, t.dim);
             if (!s.pending) line(s.laneInfo, 293, 25, t.text);
-            line(s.destination, !s.pending && s.laneInfo ? 328 : 308, 25, s.pending ? t.text : t.dim, s.pending);
+            line(s.road ? s.destination + '     ' + s.road : s.destination,
+                !s.pending && s.laneInfo ? 328 : 308, 25, s.pending ? t.text : t.dim, s.pending);
             line(s.pending ? 'Для подтверждения ещё раз выберите отправку.' : s.delivery || PRIVACY, !s.pending && s.laneInfo ? 364 : 351, 25, t.dim);
             function button(i, label, x, y, w, h) {
                 const enabled = i === -1 || s.enabled[i], on = focus === i;
@@ -111,6 +112,7 @@ function attach(ctx, session, drive, light) {
         return {
             running: s.running, pending: ask, host: s.host,
             title: heading(s) + (s.code ? '    Код ' + s.code : ''),
+            road: !ask && light && light.roadInfo ? light.roadInfo() : '',
             reason: s.reason, info: s.info, laneInfo: s.laneInfo || '',
             delivery: s.delivery === 'Доставлено' && Number.isInteger(s.deliveredSec)
                 ? s.delivery + ' · данные на ' + Math.floor(s.deliveredSec / 60) + ':' +
@@ -158,7 +160,7 @@ function attach(ctx, session, drive, light) {
         } else {
             cell('NAV_DIAG_TITLE', s.pending ? 'Разрешить отправку на 15 минут?' : s.title);
             cell('NAV_NOTE', s.pending ? s.destination : [s.reason, summary ? s.info : '', s.laneInfo].filter(Boolean).join('\n'));
-            cell('NAV_REASON', s.pending ? PRIVACY : [s.delivery, s.destination].filter(Boolean).join('\n'));
+            cell('NAV_REASON', s.pending ? PRIVACY : [s.delivery, s.destination, s.road].filter(Boolean).join('\n'));
         }
         ACTIONS.forEach((action, i) => {
             const id = 'BTN_NAV_' + action;

@@ -193,6 +193,12 @@ class RoadMap {
         return { camera: r.camera ? { kind: 'point', metres: r.camera } : null,
             light: r.light ? { metres: r.light } : null };
     }
+    diagnostics() {
+        const s = this.session;
+        if (!s || !s.ready || s.failed || s.up === false || !expire(s, this.now())) return null;
+        return { ready: true, frame: !!s.frame, matched: !!s.result,
+            camera: !!(s.result && s.result.camera), light: !!(s.result && s.result.light) };
+    }
     status() {
         const s = this.session;
         if (s) expire(s, this.now());
