@@ -79,16 +79,12 @@ async function run() {
         t.setReady(true); t.setPhone(true);
         const size = cr.layers.size;
         t.setRouteCamera(cam);
-        assert.strictEqual(cr.layers.size, size);
+        assert(t.roadCards.cameraKey && t.roadCards.cameraRef);
+        const layer = cr.layers.get(t.roadCards.cameraRef);
+        assert(layer.opts.visible);
         cr.serviceHost('panel');
         assert(t.open);
         t.setRouteCamera(cam);
-        if (!t.msport) {
-            assert.strictEqual(cr.layers.size, size);
-            t.stop(); continue;
-        }
-        assert(t.sport.cameraKey && t.sport.cameraRef);
-        const layer = cr.layers.get(t.sport.cameraRef);
         assert(layer.opts.visible);
         assert.strictEqual(cr.layers.size, size + 1);
         t.setRouteCamera({kind:'point',metres:350});
@@ -104,7 +100,7 @@ async function run() {
         assert(!layer.opts.visible);
         t.stop();
     }
-    console.log('ok one live-map camera layer, warning and disconnect priority, untouched default and Classic scenes');
+    console.log('ok one camera layer before and after the map opens, warning and disconnect priority');
 
     const stats = { requests:23, replies:22, populated:6, points:5, sections:1, errors:0, fallback:false };
     const panel = new Panel();
@@ -124,12 +120,12 @@ async function run() {
     assert.strictEqual(panel.W.splitWheel, 2);
     assert.strictEqual(panel.Q.dassCode, 2);
     assert(!panel.text().includes('SECRET'));
-    for (const key of ['msportCameras','dassLimScale']) {
-        const setting = spec.settings.find(s => s.key === key);
-        assert.deepStrictEqual(setting.when.clusterStyle, key === 'msportCameras' ?
-            ['msport', 'id8map'] : ['msport', 'id8road', 'id8sport', 'id8map', 'f90']);
-        assert.strictEqual(setting.default, key === 'msportCameras' ? 'on' : 'off');
-    }
+    const lim = spec.settings.find(s => s.key === 'dassLimScale');
+    assert.deepStrictEqual(lim.when.clusterStyle, ['msport', 'id8road', 'id8sport', 'id8map', 'f90']);
+    assert.strictEqual(lim.default, 'off');
+    const alerts = spec.settings.find(s => s.key === 'msportCameras');
+    assert.strictEqual(alerts.when, undefined);
+    assert.strictEqual(alerts.default, 'combined');
     console.log('ok local QR counts start at recording baseline and expose no camera text, raw units or speed');
 }
 run().catch(e => { console.error(e); process.exitCode = 1; });

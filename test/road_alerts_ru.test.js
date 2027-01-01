@@ -46,11 +46,7 @@ for (const options of [{},{classic:true},{msport:true}]) {
     theme.setReady(true); theme.setPhone(true); cr.serviceHost('panel');
     const before=cr.layers.size;
     theme.setRouteCamera(camera,light);
-    if (!options.msport) {
-        assert.strictEqual(cr.layers.size,before);
-        theme.stop(); continue;
-    }
-    const s=theme.sport, layer=cr.layers.get(s.cameraRef);
+    const s=theme.roadCards, layer=cr.layers.get(s.cameraRef);
     assert.strictEqual(cr.layers.size,before+1);
     assert.strictEqual(s.cameraKey,'Камера|450 м');
     assert.strictEqual(s.lightKey,'Светофор|500 м');
@@ -69,13 +65,15 @@ for (const options of [{},{classic:true},{msport:true}]) {
     theme.setWarn(null); theme.setRouteCamera(null,light);
     assert(layer.opts.visible);
     theme.setPhone(false);
+    assert(layer.opts.visible && s.lightKey);
+    theme.setRouteCamera(camera,null,true);
     assert(!layer.opts.visible);
     theme.setPhone(true); theme.setRouteCamera(camera,light);
     cr.emit('disconnected');
     assert(!layer.opts.visible);
     theme.stop();
 }
-console.log('ok separate distances share a single M Sport layer with no invented phase or time, priority given to BMW warnings');
+console.log('ok separate distances share a single panel layer with no invented phase or time, priority given to BMW warnings');
 const panel={read:()=>({}), road:()=> 'LOCAL_ONLY'};
 assert(diag.native(panel).note.includes('LOCAL_ONLY'));
 assert(!diag.report(panel).includes('LOCAL_ONLY'));

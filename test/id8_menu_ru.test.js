@@ -23,11 +23,11 @@ for (const [id, label] of styles) {
     assert.strictEqual(controls.style(settings), id);
     const extra = id.startsWith('id8') || id === 'f90';
     if (extra) assert.strictEqual(controls.extraName(id), label);
-    const shown = key => [].concat(item(key).when.clusterStyle).includes(id);
+    const shown = key => !item(key).when || [].concat(item(key).when.clusterStyle).includes(id);
     assert.strictEqual(shown('mapsize'), id === 'threeads');
     assert.strictEqual(shown('turnPosition'), id === 'threeads');
     assert.strictEqual(shown('mapwin'), !controls.withoutMap(id));
-    assert.strictEqual(shown('msportCameras'), controls.recoverable(id));
+    assert.strictEqual(shown('msportCameras'), true);
     assert.strictEqual(shown('msportBar'), id === 'msport' || extra);
     assert.strictEqual(shown('dassLimScale'), shown('msportBar'));
 }

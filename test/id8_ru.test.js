@@ -121,7 +121,7 @@ function exercise(style) {
     t.setTurn(road,{travelS:840,distM:6200});
     assert(!visible(s.emblem) && visible(t.refs.turn.trip) && visible(t.refs.turn.arrow));
     t.setRouteCamera(camera,{metres:395});
-    assert.strictEqual(visible(s.cameraRef),map);
+    assert(visible(s.cameraRef) && s.cameraKey && s.lightKey);
     for(const mode of [1,2,4,0,3,0]) {
         t.setBc(mode); now+=400; t.fadeStep(now);
         const center=mode===0||mode===3;
