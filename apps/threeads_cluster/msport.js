@@ -303,7 +303,7 @@ function routeCamera(th, event, light) {
     if (s.cameraKey === key && s.lightKey === lightKey) return;
     const w=212, h=162;
     if (!s.cameraRef) s.cameraRef = th.cr.image({target:'panel',klass:'overlay',z:5,
-        x:94,y:403,w,h,iw:w*2,ih:h*2,sampling:'bilinear',visible:false});
+        x:th.id8 ? 600 : 94,y:th.id8 ? 420 : 403,w,h,iw:w*2,ih:h*2,sampling:'bilinear',visible:false});
     if (!s.cameraRef) { s.cameraFailed=true; return; }
     let gfx;
     try { gfx=require('./kit/canvas'); } catch(e) { gfx=require('../../kit/runtime/canvas'); }

@@ -1,8 +1,8 @@
 {
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
-  "description": "Три темы для ID7. Threeads, «Классика» и M Sport с тахометром до 5000 об/мин. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.37",
+  "description": "Семь тем для ID7. Threeads, «Классика», M Sport, ID8 Road, ID8 Sport Display, ID8 Map view и F90. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
+  "version": "0.22.38",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -72,6 +72,11 @@
       "_instances": "1",
       "statusGearboxDrive": "s",
       "DataPowerTrain2": "s"
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "_optional": "ID8 Sport Display crankshaft torque, notifications only",
+      "_instances": "1",
+      "statusActualValueTorque2": "s"
     },
     "de.bmw.infotainment.navigation.guiding.Guidance": {
       "_optional": "turn card: route state, BMW navigation turns, lanes, time remaining to the destination",
@@ -332,13 +337,17 @@
       "options": [
         ["threeads", "Threeads"],
         ["classic", "Classic · centred map"],
-        ["msport", "M Sport · 5000 rpm"]
+        ["msport", "M Sport · 5000 rpm"],
+        ["id8road", "ID8 Road"],
+        ["id8sport", "ID8 Sport Display"],
+        ["id8map", "ID8 Map view"],
+        ["f90", "F90"]
       ]
     },
     {
       "key": "msportBar",
-      "label": "M Sport top row",
-      "when": { "clusterStyle": "msport" },
+      "label": "M Sport / ID8 / F90 top row",
+      "when": { "clusterStyle": ["msport", "id8road", "id8sport", "id8map", "f90"] },
       "type": "choice",
       "default": "bmw",
       "options": [
@@ -353,7 +362,7 @@
       "key": "msportCameras",
       "label": "Road alerts",
       "when": {
-        "clusterStyle": "msport"
+        "clusterStyle": ["msport", "id8map"]
       },
       "type": "choice",
       "default": "on",
@@ -380,7 +389,7 @@
       "key": "dassLimScale",
       "label": "LIM speed from DASS",
       "when": {
-        "clusterStyle": "msport"
+        "clusterStyle": ["msport", "id8road", "id8sport", "id8map", "f90"]
       },
       "type": "choice",
       "default": "off",
@@ -410,6 +419,7 @@
     {
       "key": "mapwin",
       "label": "Map window",
+      "when": { "clusterStyle": ["threeads", "classic", "msport", "id8map"] },
       "type": "choice",
       "default": "phone",
       "markDefault": true,

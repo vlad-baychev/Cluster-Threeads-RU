@@ -79,10 +79,12 @@ class Theme extends EventEmitter {
         this.tr = (s) => T.thai(I.tr(this.lang, s));   // 0.21.0: Thai marks placed (turn.thai)
         this.mapSize = o.mapSize;
         // The fixed-window themes share the original host and signal lifecycle.
-        this.msport = o.msport === true;
+        this.id8 = ['id8road','id8sport','id8map','f90'].includes(o.id8) ? o.id8 : null;
+        this.msport = !!this.id8 || o.msport === true;
+        this.videoPanel = !this.id8 || this.id8 === 'id8map';
         this.classic = !this.msport && o.classic === true;
         this.fixed = this.classic || this.msport;
-        this.scene = this.msport ? require('./msport') : Classic;
+        this.scene = this.id8 ? require('./id8').create(this.id8) : this.msport ? require('./msport') : Classic;
         this.v = U.labels(this.fixed ? this.scene.layout(L.B8) : L.mapLayout(this.mapSize, o.mapPosition, o.turnPosition), this.u);
         this.mapHost = L.hostOpts(this.v);
         this.C = this.fixed ? this.scene.turnCard(L.TURN_CARD) : L.turnCard(this.v);
@@ -126,7 +128,7 @@ class Theme extends EventEmitter {
 
         const bg = cr.effect({ target: 'panel', klass: 'content', z: 0, x: 0, y: 0, w: L.PANEL.w, h: L.PANEL.h, fs: S.BG_FS });
         cr.uniform(bg, 'u_size', [L.PANEL.w, L.PANEL.h]);
-        cr.uniform(bg, 'u_rect', [m.x, m.y, m.w, m.h]);
+        cr.uniform(bg, 'u_rect', this.videoPanel ? [m.x, m.y, m.w, m.h] : [-100, -100, 4, 4]);
         // The shader's options for the earlier layouts stay off.
         // u_hole / u_holer = a round window onto the BMW trip computer, u_rev = rpm on the M edge, u_opt = black outline
         cr.uniform(bg, 'u_hole', [0, 0, 0, 0]);
@@ -212,7 +214,7 @@ class Theme extends EventEmitter {
             this.roadLayer = 'waiting';
             if (this.fixed) {
                 this.clearRpm();
-                if (this.msport) this.setGear(null);
+                if (this.msport) { this.setGear(null); this.setPower(null,null); if (this.id8 === 'f90') this.setInstCons(null); }
                 this.pending = { speed: null, rpm: null }; this._flush();
                 this.setTank(null); this.setTemps(null, null);
             }
@@ -237,7 +239,7 @@ class Theme extends EventEmitter {
         });
         cr.on('host', (target, ev) => this._onHost(target, ev));
         cr.on('hosting', (target, ev) => {
-            if (target !== 'map') return;
+            if (!this.videoPanel || target !== 'map') return;
             // Ignore late acknowledgements after a refusal or a manual release.
             if (this.msport && cr.layerHosts && !cr.layerHosts.has('map')) return;
             this.hosting = { state: ev.state, reason: ev.reason || '' };
@@ -248,19 +250,20 @@ class Theme extends EventEmitter {
         cr.on('quarantine', (reason) => {
             if (this.fixed && reason) {
                 this.clearRpm();
-                if (this.msport) this.setGear(null);
+                if (this.msport) { this.setGear(null); this.setPower(null,null); if (this.id8 === 'f90') this.setInstCons(null); }
                 this.pending = { speed: null, rpm: null }; this._flush();
                 this.setTank(null); this.setTemps(null, null);
             }
             if (reason) { this.setCockpit(null); this.setEngineNumbers(false); this.setLateral(null); this.setStandstill(null); this.setCameraLimit(null); this.setTurn(null, null); }
             this.quarantine = reason || '';
+            if (this.id8) this.scene.trip(this);
             if (this.msport) this.scene.media(this);
             if (reason) { this.placement = null; this.backingShown = false; this.hosting = null; }
             this.tick();
             if (reason) this.log.warn('cluster-render is keeping us aside (loss guard): ' + reason);
             this.emit('quarantine', this.quarantine);
         });
-        cr.host('panel', this.mapHost);
+        if (this.videoPanel) cr.host('panel', this.mapHost);
         return this;
     }
 
@@ -296,6 +299,7 @@ class Theme extends EventEmitter {
     /** The bottom-right row (range, tank, average consumption), right-aligned, in the font and color
      *  of the left row (ETA, time and km remaining). */
     _buildBottom() {
+        if (this.id8) return this.scene.footer(this);
         const fr = this._fonts();
         if (!fr) return;
         const K = this.v.info, f = this.fonts.small, left = this.v.free.x + this.v.free.w + 4;
@@ -336,6 +340,7 @@ class Theme extends EventEmitter {
 
     /** The bottom row text from what was received (o = { range | tank | cons }); sends only on change. */
     _bottom(o) {
+        if (this.id8) return this.scene.values(this,o);
         const r = this.refs.info, b = this.bot;
         if (!r) return;
         Object.keys(o).forEach((k) => { b[k] = o[k]; });
@@ -498,9 +503,9 @@ class Theme extends EventEmitter {
             const text = T.fit(T.clean(this.tr(w.text)), room, (x) => f.width(x, K.em));
             const wt = f.width(text, K.em), tx = K.right - (more ? wm + K.gap : 0) - wt;
             const tone = w.level === 'red' || w.fresh ? 'white' : 'dim', tri = w.level === 'red' ? 'red' : 'yellow';
-            this.cr.setText(r[tone], text); this.cr.set(r[tone], { x: Math.round(tx) });
+            this.cr.setText(r[tone], text); this.cr.set(r[tone], this.id8 ? { x: Math.round(tx), w: Math.ceil(wt) + 2 } : { x: Math.round(tx) });
             this.cr.set(r[tri], { x: Math.round(tx - K.gap - K.tri.w) });
-            if (more) { this.cr.setText(r.more, more); this.cr.set(r.more, { x: Math.round(K.right - wm) }); }
+            if (more) { this.cr.setText(r.more, more); this.cr.set(r.more, this.id8 ? { x: Math.round(K.right - wm), w: Math.ceil(wm) + 2 } : { x: Math.round(K.right - wm) }); }
             now[tone] = true; now[tri] = true; now.more = !!more;
         }
         ['red', 'yellow', 'white', 'dim', 'more'].forEach((k) => vis(k, !!now[k]));
@@ -513,7 +518,7 @@ class Theme extends EventEmitter {
         this.refs.lateral = this._lateralImage();
         this.refs.cockpit = { cruise: this._cockpitImage('cruise') };
         this.coKeys = {};
-        this.refs.track = Classic.trackLayer(this);
+        this.refs.track = this.id8 ? this.scene.trackLayer(this) : Classic.trackLayer(this);
         this.trackShown = '';
         this._resetPanel();
         this.cr.on('ready', () => this.scene.media(this));
@@ -654,6 +659,7 @@ class Theme extends EventEmitter {
                 if (this.fixed) {
                     x = this.msport ? (key === 'rpm' ? 1194 : 1460) : (key === 'rpm' ? 51 : 1692);
                     y = 620; w = 155;
+                    if (this.id8) { x = key === 'rpm' ? 1195 : 1360; y = 10; }
                 }
                 const h = this.fonts.small.px(this.fixed ? 21 : 24);
                 refs[key] = this.cr.text({ target: 'panel', klass: 'overlay', z: 2, x, y, w, h,
@@ -707,9 +713,9 @@ class Theme extends EventEmitter {
     _buildStandstill() {
         const fr = this._fonts();
         if (!fr) return;
-        const h = this.fonts.small.px(this.fixed ? 23 : 26), right = this.fixed ? 878 : this.v.warn.right;
+        const h = this.fonts.small.px(this.fixed ? 23 : 26), right = this.id8 ? 720 : this.fixed ? 878 : this.v.warn.right;
         const label = (x, w, text, color) => this.cr.text({ target: 'panel', klass: 'overlay', z: 2,
-            x, y: Math.round((this.fixed ? 626 : 631) - h / 2), w, h, font: fr.small, size: h, color,
+            x, y: Math.round((this.id8 ? 24 : this.fixed ? 626 : 631) - h / 2), w, h, font: fr.small, size: h, color,
             align: 'right', max: 24, visible: false, text });
         const ru = this.lang === 'ru', autoW = this.fixed ? 232 : 290;
         this.refs.standstill = {
@@ -770,7 +776,7 @@ class Theme extends EventEmitter {
     setReady(on) {
         const was = this.ready;
         this.ready = on === undefined || on === null ? undefined : !!on;
-        if (this.msport && this.ready === false) this.setGear(null);
+        if (this.msport && this.ready === false) { this.setGear(null); this.setPower(null,null); if (this.id8 === 'f90') this.setInstCons(null); }
         if (this.ready === was) return;
         if (this.fixed) this._turnAgain();
         this._noPhoneVis();
@@ -1555,7 +1561,7 @@ class Theme extends EventEmitter {
     }
 
     _onHost(target, ev) {
-        if (target !== 'map') return;
+        if (!this.videoPanel || target !== 'map') return;
         this.placement = ev.into === 'panel' && ev.shown === 1 ? ev : null;
         this.tick();
     }
@@ -1569,7 +1575,7 @@ class Theme extends EventEmitter {
 
     /** A placement can outlive the stream. Never leave an unprotected hole while the host changes. */
     tick() {
-        const want = !this.bcCentered && !this.carSt && this.phone !== false && this.ready !== false && !this.quarantine &&
+        const want = this.videoPanel && !this.bcCentered && !this.carSt && this.phone !== false && this.ready !== false && !this.quarantine &&
             this.backingShown && this.mapIn && !!this.hosting && this.hosting.state === 'live';
         if (want !== this.open) {
             this.open = want;
@@ -1601,6 +1607,12 @@ class Theme extends EventEmitter {
         this._flush(true);
     }
 
+    setPower(nm, hp) {
+        if (this.id8 !== 'id8sport' || !this.sport) return;
+        const hide = this.quarantine || this.ready === false;
+        this.scene.power(this, hide ? null : nm, hide ? null : hp);
+    }
+
     setGear(text) {
         if (this.msport) this.scene.gear(this, this.quarantine || this.ready === false ? null : text);
     }
@@ -1619,7 +1631,7 @@ class Theme extends EventEmitter {
         // the speed limiter and delay the next digit by another 100 ms.
         if (!p.speedDone && (!timed || now - this.lastSpeedSend >= 1000 / MAX_HZ)) {
             this.lastSpeedSend = now;
-            if (this.classic) this.scene.update(this, 'speed', p.speed);
+            if (this.classic || this.id8) this.scene.update(this, 'speed', p.speed);
             this._gauge('speed', p.speed);
             p.speedDone = true;
         }
@@ -1745,7 +1757,7 @@ class Theme extends EventEmitter {
         this._carTimer(false);
         if (this.fadeTick) { clearInterval(this.fadeTick); this.fadeTick = null; }
         this.cr.cutout('panel', null, 2);
-        this.cr.unhost('map');
+        if (this.videoPanel) this.cr.unhost('map');
         this.cr.close();
     }
 }

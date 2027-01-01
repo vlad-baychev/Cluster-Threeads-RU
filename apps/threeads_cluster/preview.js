@@ -97,6 +97,8 @@ function drawEffect(cv, l, cr) {
         fn = require('./classic').sample(u,cr.layers.get(l.binds.u_face).pixels);
     }
     else if (o.fs === require('./msport').FS) fn = require('./msport').sample(u);
+    else if (o.fs === require('./id8').FS) fn = require('./id8').sample(u);
+    else if (o.fs === require('./f90').FS) fn = require('./f90').sample(u);
     else if (o.fs === S.DIGITS_FS) {
         const a = cr.layers.get(l.binds.u_font);
         fn = S.js.digits(u, { w: a.opts.w, h: a.opts.h, d: a.pixels });
@@ -111,6 +113,20 @@ function drawImage(cv, l) {
     if (!px) return;
     const iw = o.iw || o.w, ih = o.ih || o.h, op = o.opacity == null ? 1 : o.opacity;
     if (op <= 0) return;
+    if (o.sampling === 'bilinear' && iw*4===o.w && ih*4===o.h) {
+        // Quarter-resolution F90 sky. Sample at the same texel centres as the GPU.
+        const rgba=[0,0,0,0];
+        for(let y=0;y<o.h;y++) for(let x=0;x<o.w;x++){
+            const u=Math.max(0,(x+.5)/4-.5),v=Math.max(0,(y+.5)/4-.5);
+            const sx=Math.floor(u),sy=Math.floor(v),fx=u-sx,fy=v-sy;
+            const i=4*(sx+sy*iw),dx=sx+1<iw?4:0,dy=sy+1<ih?4*iw:0;
+            for(let k=0;k<4;k++) rgba[k]=((1-fy)*((1-fx)*px[i+k]+fx*px[i+k+dx])+
+                fy*((1-fx)*px[i+k+dy]+fx*px[i+k+dy+dx]))/255;
+            rgba[3]*=op;
+            over(cv,o.x+x,o.y+y,rgba);
+        }
+        return;
+    }
     // At exactly 2:1, the GPU samples between four texel centres.
     if (o.sampling === 'bilinear' && iw*2===o.w && ih*2===o.h) {
         // Match the native sampler at the half-size housing's texel centres.

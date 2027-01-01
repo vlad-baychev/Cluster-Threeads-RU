@@ -4,6 +4,11 @@ const L = require('./layout');
 const RU = require('./ru');
 const STEPS = [20, 4, 40];
 const SIZES = ['balanced', 'compact', 'classic', 'native', 'full', 'frame'];
+const EXTRA = new Map([['id8road', 'ID8 Road'], ['id8sport', 'ID8 Sport Display'], ['id8map', 'ID8 Map view'], ['f90', 'F90']]);
+
+function extraName(id) { return EXTRA.get(id); }
+function withoutMap(id) { return EXTRA.has(id) && id !== 'id8map'; }
+function recoverable(id) { return id === 'msport' || id === 'id8map'; }
 
 function isPositionKey(key) {
     return SIZES.some((size) => L.mapPositionKey(size) === key);
@@ -12,7 +17,7 @@ function isPositionKey(key) {
 // Independent of the older "classic" map size, which is an option in Threeads.
 function style(settings) {
     const id = settings.get('clusterStyle');
-    return id === 'classic' || id === 'msport' ? id : 'threeads';
+    return id === 'classic' || id === 'msport' || EXTRA.has(id) ? id : 'threeads';
 }
 
 // Coordinates in the kit's 1600 x 520 page, between the tab strip and the button bar.
@@ -91,21 +96,22 @@ function attach(ctx, settings, retry) {
     let lastEnabled;
     function syncButton() {
         const selected = style(settings);
-        const enabled = selected === 'threeads' || !!(selected === 'msport' && retry && retry.allowed());
+        const enabled = selected === 'threeads' || !!(recoverable(selected) && retry && retry.allowed());
         if (ui.enabled && enabled !== lastEnabled) ui.enabled('BTN_MAP_POS', enabled);
         lastEnabled = enabled;
     }
     function syncStyle() {
         const selected = style(settings);
         syncButton();
-        ui.text('BTN_MAP_POS', selected === 'classic' ? RU['Map centred'] :
-            selected === 'msport' ? (retry ? 'Вернуть карту' : RU['Map fixed']) : menu.title);
+        ui.text('BTN_MAP_POS', withoutMap(selected) ? 'Без карты' :
+            selected === 'classic' ? RU['Map centred'] :
+            recoverable(selected) ? (retry ? 'Вернуть карту' : RU['Map fixed']) : menu.title);
     }
     Object.keys(commands).forEach((key) => {
         ui.onClick(commands[key].id, () => { run(key); refresh(); });
     });
     ui.onClick('BTN_MAP_POS', () => {
-        if (style(settings) === 'msport' && retry) {
+        if (recoverable(style(settings)) && retry) {
             // Validate again on click even if the last UI update enabled it.
             if (retry.allowed()) retry.run();
             syncButton();
@@ -125,4 +131,4 @@ function attach(ctx, settings, retry) {
     return syncButton;
 }
 
-module.exports = { attach, isPositionKey, style };
+module.exports = { attach, isPositionKey, style, extraName, withoutMap, recoverable };

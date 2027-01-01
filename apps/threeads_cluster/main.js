@@ -98,8 +98,12 @@ function engine(ctx) {
         const st = { on: false, ready: false, texts: false, cuts: false, map: '', quarantine: '', card: 'no route',
             destKeys: '', speed: null, rpm: null, err: '', consAvg: null, consRaw: '', range: undefined, ext: null, oil: null,
             bc: 0, bcN: 0, inst: null, tank: null, tyres: null, target: null, avgSpeed: null };
-        let cr = null, theme = null, timer = null, standstill = null, gear = null;
-        function resetGear() {
+        let cr = null, theme = null, timer = null, standstill = null, gear = null, power = null;
+        function resetDrivetrain() {
+            if (power) {
+                power.update(false, null, null);
+                theme.setPower(null, null);
+            }
             if (!gear) return;
             gear.reset();
             theme.setGear(null);
@@ -164,7 +168,7 @@ function engine(ctx) {
                     theme.setValues(d.speed, sample ? sample.value : null, !!sample && !newRpm, !!newRpm && !newSpeed);
                 } else theme.setValues(d.speed, d.rpm, false, !!newRpm && !newSpeed);
             }
-        }, resetGear);
+        }, resetDrivetrain);
 
         // guidance: the turn (nav.js) and the destination; street names never reach the log
         // 0.8.17: phone connected to CarPlay (CarPlayManager.entryButtonSetup: 15 connected, 0 not).
@@ -181,7 +185,7 @@ function engine(ctx) {
         // 0.22.9: the turn card / ETA: on, off, or off while Android Auto guides (it draws its own on the cluster map)
         // 0.22.11: setting "Map window": with a phone (default, as before) or always (the user: "Harta mereu"); the car not
         // ready to drive still closes it
-        const phoneFor = (p) => settings.get('mapwin') === 'always' ? true : p;
+        const phoneFor = (p) => !MapControls.withoutMap(style()) && settings.get('mapwin') === 'always' ? true : p;
         function phoneSync() { if (theme) theme.setPhone(phoneFor(st.phone)); }
         function cardSync() { const c = settings.get('card'); if (theme) theme.setCardOff(c === 'off' || (c === 'noaa' && st.aa)); }
         function guidanceStatus(v, card) {
@@ -219,7 +223,7 @@ function engine(ctx) {
             } catch (e) { log.info('Android Auto fields: ' + String(e && e.message || e).slice(0, 120)); }
         }
         function camerasOn() {
-            return !!(theme && theme.msport && st.on && st.ready && st.drive !== false && !st.quarantine &&
+            return !!(theme && mapRecovery && st.on && st.ready && st.drive !== false && !st.quarantine &&
                 !car.demoActive && settings.get('demo') !== 'on' && ['on', 'map', 'speedcam'].includes(settings.get('msportCameras')) &&
                 carplayOn !== false && !st.aa);
         }
@@ -702,11 +706,15 @@ function engine(ctx) {
 
         function startTheme() {
             if (theme) return;
+            const selected = style();
             try {
                 cr = new ClusterRender(ctx.spec.id, SOCKET);
-                const selected = style();
                 const opts = { log: log, units: settings.get('units') || 'metric', pressure: settings.get('pressure'),
                     lang: lang(), car: carPic(), classic: selected === 'classic' };
+                if (MapControls.extraName(selected)) {
+                    opts.msport = true;
+                    opts.id8 = selected;
+                }
                 if (selected === 'msport') opts.msport = true;
                 if (opts.classic || opts.msport) opts.mono = nav.mono;
                 else {
@@ -732,17 +740,19 @@ function engine(ctx) {
                 cr = null; theme = null;
                 return;
             }
-            mapRecovery = theme.msport ? new MapRecovery(theme, nav.mono, fs) : null;
+            // Only M Sport and ID8 Map view own the fixed video host and road alerts.
+            mapRecovery = MapControls.recoverable(selected) ? new MapRecovery(theme, nav.mono, fs) : null;
             st.on = true; st.err = ''; st.map = ''; st.quarantine = '';
             st.conflict = st.hasDistance = st.hasEta = st.hasLanes = st.hasDestination = false;
             st.turnSource = 'none';
             const states = Standstill.observe(ctx.signals, nav.mono);
             standstill = states;
-            // Threeads and Classic keep BMW's own gear display. Only M Sport listens.
+            // Threeads and Classic keep BMW's own gear display. M Sport, ID8 and F90 also show the gear.
             if (theme.msport) {
+                if (selected === 'id8sport') power = require('./id8_power').observe(ctx.signals, nav.mono);
                 const current = require('./msport_gear').observe(ctx.signals, nav.mono, true);
                 gear = current;
-                const clear = () => { if (gear === current) resetGear(); };
+                const clear = () => { if (gear === current) resetDrivetrain(); };
                 cr.on('disconnected', clear);
                 theme.on('quarantine', clear);
             }
@@ -775,8 +785,15 @@ function engine(ctx) {
                 theme.setStandstill(states.current());
                 if (gear) {
                     // The gear has its own bitmap atlas and does not depend on the text renderer.
-                    if (drive === false || st.quarantine || car.demoActive || settings.get('demo') === 'on') resetGear();
-                    else if (st.ready) theme.setGear(gear.current());
+                    if (drive === false || st.quarantine || car.demoActive || settings.get('demo') === 'on') resetDrivetrain();
+                    else if (st.ready) {
+                        theme.setGear(gear.current());
+                        if (power) {
+                            const rpm = car.rpmSample && car.rpmSample === st.rpmSample ? car.rpmSample.value : null;
+                            const p = power.update(!inactive, rpm, st.rpmAt);
+                            theme.setPower(p.nm, p.hp);
+                        }
+                    }
                 }
                 trip.ready(drive, Date.now());
                 if (drive === false) theme.setTrip(trip.last ? { km: trip.last.km, min: trip.last.min, cons: st.consAvg } : null);
@@ -786,7 +803,7 @@ function engine(ctx) {
                 else if (!doorsKnown || doorsOpen.some((x) => x === 'FL' || x === 'FR' || x === 'RL' || x === 'RR')) leaving = true;
                 if (leaving !== st.leaving) { st.leaving = leaving; if (leaving) log.info('engine off and a door opened: map closed'); }
                 // 0.22.12: "With a phone, engine off too": a phone connected keeps the map with the engine off and a door open
-                const phoneKeeps = settings.get('mapwin') === 'phoneoff' && st.phone === true;
+                const phoneKeeps = !MapControls.withoutMap(selected) && settings.get('mapwin') === 'phoneoff' && st.phone === true;
                 // Speed events continue to carry old RPM after a lost or invalid
                 // engine sample. Use the same freshness limit as the RPM digits.
                 if ((theme.classic || theme.msport) && !car.demoActive) {
@@ -795,7 +812,7 @@ function engine(ctx) {
                 }
                 theme.setReady(phoneKeeps ? true : drive === false && !leaving ? true : drive);
                 theme.tick();
-                if (theme.msport) {
+                if (mapRecovery) {
                     mapRecovery.tick(!car.demoActive && settings.get('demo') !== 'on');
                     const enabled = camerasOn() && metric();
                     const fallback = roadMap.sync(enabled && !!theme.open && settings.get('msportCameras') === 'map');
@@ -842,8 +859,9 @@ function engine(ctx) {
             limits.hide();
             clearInterval(timer); timer = null;
             if (mapRecovery) { mapRecovery.clearSource(); mapRecovery = null; }
+            if (power) { power.stop(); power = null; }
             if (standstill) { standstill.stop(); standstill = null; }
-            if (gear) { resetGear(); gear.stop(); gear = null; }
+            if (gear) { resetDrivetrain(); gear.stop(); gear = null; }
             try { theme.stop(); } catch (e) { log.warn('stop: ' + e); }
             theme = null; cr = null;
             st.on = false; st.ready = false; st.map = '';
@@ -871,12 +889,12 @@ function engine(ctx) {
         }
         let lastKey = themeKey();
         settings.onChange((key) => {
-            if (key === 'demo') resetGear();
+            if (key === 'demo') resetDrivetrain();
             if (key === 'demo' || key === 'units' || key === 'clusterStyle' || key === 'msportBar') {
                 limCheck.clear();
                 limTrace.clear();
             }
-            if ((key === 'demo' || key === 'msportCameras' || key === 'units') && theme && theme.msport) {
+            if ((key === 'demo' || key === 'msportCameras' || key === 'units') && theme && mapRecovery) {
                 ahead.clear();
                 roadMap.stop();
                 speedCam.stop();
@@ -948,7 +966,7 @@ function engine(ctx) {
         function refreshLimit(drive) {
             const active = drive !== false && theme && st.ready && !st.quarantine;
             const mode = active && metric() ? settings.get('cameraLimit') : 'off';
-            // M Sport has a dedicated strip. The general preferences remain
+            // M Sport, ID8 and F90 have a dedicated strip. The general preferences remain
             // untouched when switching themes. Respect diagnostics-only mode.
             const info = active ? settings.get('driverInfo') : 'off';
             const liveSport = !!(active && theme.msport && !car.demoActive && settings.get('demo') !== 'on');
@@ -1142,9 +1160,9 @@ function engine(ctx) {
             const ok = '#45c46b', warn = '#e5b83a', bad = '#e5534b';
             if (consent() === 'ask') { consentPage(cv, t); await ui.image('MAIN_GFX', cv); return; }
             const selected = style();
-            const heading = selected === 'msport' ? 'M Sport' : tr(selected === 'classic' ? 'Classic' : 'Cluster theme');
+            const heading = MapControls.extraName(selected) || (selected === 'msport' ? 'M Sport' : tr(selected === 'classic' ? 'Classic' : 'Cluster theme'));
             cv.text(heading, 60, 70, 48, t.text || '#ffffff', { literal: true, font: 'bold' });
-            const gpsMode = selected === 'msport' && settings.get('msportCameras') === 'speedcam' && lang() === 'ru';
+            const gpsMode = MapControls.recoverable(selected) && settings.get('msportCameras') === 'speedcam' && lang() === 'ru';
             const gpsStatus = !metric() ? 'нужны км/ч' : speedCam.state || 'ожидание карты';
             const cam = gpsMode ? 'SpeedCAM · ' + gpsStatus : cameraStatus(), assist = sportSources.status(lang() === 'ru') || lateral.status(lang() === 'ru');
             const detail = (msg, y) => cv.text(msg, W * 0.59, y, 25, t.dim || '#8a96a8', { literal: true, align: 'center' });
@@ -1156,7 +1174,9 @@ function engine(ctx) {
                 tr('connected') + (st.texts ? '' : tr(', NO text (card hidden)')) + (st.cuts ? '' : tr(', NO cutout')) : tr('connecting...'),
             !sock ? bad : st.on && st.ready && st.texts && st.cuts ? ok : warn);
             if (syncMapButton) syncMapButton();
-            if (mapRecovery && lang() === 'ru' && !car.demoActive && settings.get('demo') !== 'on') {
+            if (MapControls.withoutMap(selected)) {
+                line(cv, t, 195, tr('Map'), lang() === 'ru' ? 'Тема без карты' : tr('off'));
+            } else if (mapRecovery && lang() === 'ru' && !car.demoActive && settings.get('demo') !== 'on') {
                 const state = mapRecovery.status(!ui.isVisible || ui.isVisible('MAIN'));
                 // Leave the right-hand 600 px to Check Control.
                 const size = cv.textWidth && cv.textWidth(state, 34, { literal: true }) <= 400 ? 34 : 24;
@@ -1217,7 +1237,7 @@ function engine(ctx) {
                 return data;
             }, {
                 read: () => lights.read(),
-                road: () => !theme || !theme.msport ? '' : !camerasOn() ? 'Камеры и светофоры · неактивно' :
+                road: () => !theme || !mapRecovery ? '' : !camerasOn() ? 'Камеры и светофоры · неактивно' :
                     [directions.cameraStatus(), ahead.status(), roadMap.status()].join('     '),
                 start: () => { if (!hudPanic) lights.start(); },
                 stop: () => lights.stop(),

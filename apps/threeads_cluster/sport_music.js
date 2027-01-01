@@ -10,6 +10,7 @@ const BASE = 664, ABOVE = 624;
 function position(th) {
     if (th.quarantine || (th.bcState && th.bcState.mode === 3)) return null;
     const warning = th.warnIn;
+    if (th.id8) return warning ? null : th.scene.track.y;
     if (!warning) return BASE;
     // The persistent, dim yellow row starts at y=666. Never put music over a
     // side warning, an open-door message or a fresh/urgent Check Control alert.
@@ -61,7 +62,8 @@ function recover(th) {
     th._hideTrack();
     if (th.refs.track) th.cr.drop(th.refs.track);
     th.trackBitmap = true;
-    th.refs.track = th.cr.image({target:'panel',klass:'overlay',z:3,x:LEFT,y:BASE,w:WIDTH,h:HEIGHT,
+    const box = th.id8 ? th.scene.track : {x:LEFT,y:BASE};
+    th.refs.track = th.cr.image({target:'panel',klass:'overlay',z:3,x:box.x,y:box.y,w:WIDTH,h:HEIGHT,
         iw:WIDTH,ih:HEIGHT,visible:false});
     th.panelState.track = th.refs.track ? 'none' : 'refused';
     render(th);
@@ -71,7 +73,7 @@ function reset(th) {
     if (!th.trackBitmap) return;
     if (th.refs.track) th.cr.drop(th.refs.track);
     th.trackBitmap = false;
-    th.refs.track = Classic.trackLayer(th);
+    th.refs.track = th.id8 ? th.scene.trackLayer(th) : Classic.trackLayer(th);
 }
 
 module.exports = { render, recover, reset };
