@@ -56,4 +56,13 @@ function decode(event) {
     if (!record(event)) return { lim: null, lateral: null };
     return { lim: limiter(event), lateral: lateral(event.trafficJamAssist) };
 }
-module.exports = { decode };
+
+// A HUD code belongs to this notification only. Require an unambiguous,
+// active SLD indication, including the ACC and hill-descent fields.
+function hudCode(event, row) {
+    if (!row.lim || row.lim.state !== 'active' || !event.activeCruiseControl ||
+        event.activeCruiseControl.accBarsHUD !== 0 || event.hilDescentControlEnable !== 0) return null;
+    const raw = event.cruiseCtrlSpeedHUD;
+    return Number.isInteger(raw) && raw > 0 && raw < 65535 ? raw : null;
+}
+module.exports = { decode, hudCode };

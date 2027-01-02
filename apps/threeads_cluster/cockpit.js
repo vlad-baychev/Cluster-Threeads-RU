@@ -60,6 +60,7 @@ class Cockpit {
         }
         if (v.speedRaw !== null) this.speedRaw = v.speedRaw;
         if (v.mode === 'LIM' && v.speedMetric) this.limRaw = v.speedRaw;
+        this.compatibleUnits = Drive.compatibleUnits(data);
         this.hasLdm = !!data && (data.ldmIconId !== undefined || data.ldmIconState !== undefined);
         this.value = v;
     }

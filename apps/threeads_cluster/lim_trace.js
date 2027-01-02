@@ -33,11 +33,7 @@ class Trace {
     }
     legacy(v, row) {
         if (!row.lim) return;
-        // The HUD unit is not defined in the BMW 1 schema. Require the
-        // complete active SLD indication and no competing ACC or HDC.
-        const usable = row.lim.state === 'active' && v.activeCruiseControl &&
-            v.activeCruiseControl.accBarsHUD === 0 && v.hilDescentControlEnable === 0;
-        const n = usable && code(v.cruiseCtrlSpeedHUD);
+        const n = code(row.hudRaw);
         this.hud = { at: this.now(), text: n ? 'LIM · код HUD ' + n : 'LIM без кода HUD' };
     }
     longitudinal(v, sample) {

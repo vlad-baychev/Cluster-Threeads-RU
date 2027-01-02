@@ -95,4 +95,18 @@ function decode(data, metric) {
     };
 }
 
-module.exports = { decode };
+// A missing BMW 2 unit can suppress that display's own number without
+// vetoing a separately calibrated, matching DASS indication.
+function compatibleUnits(event) {
+    const f = record(event);
+    function valid(block, field) {
+        if (block === undefined) return true;
+        if (block !== record(block)) return false;
+        const unit = block[field];
+        if (unit === undefined) return true;
+        const n = code(unit, SPEED_UNIT);
+        return n === 0 || n === 1;
+    }
+    return valid(f.assistData, 'ldmAssistUnit') && valid(f.speed, 'unitFirstSpeed');
+}
+module.exports = { decode, compatibleUnits };

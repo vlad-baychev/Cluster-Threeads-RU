@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Семь тем для ID7. Threeads, «Классика», M Sport, ID8 Road, ID8 Sport Display, ID8 Map view и F90. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.41",
+  "version": "0.22.42",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -428,6 +428,18 @@
           "tenths1",
           "D1 verified 90 km/h = 900"
         ]
+      ]
+    },
+    {
+      "key": "hudLimScale",
+      "label": "LIM speed from BMW 1",
+      "when": { "clusterStyle": ["msport", "id8road", "id8sport", "id8map", "f90"] },
+      "type": "choice",
+      "default": "off",
+      "options": [
+        ["off", "Hide until verified"],
+        ["whole", "Verified 90 km/h = 90"],
+        ["tenths", "Verified 90 km/h = 900"]
       ]
     },
     {

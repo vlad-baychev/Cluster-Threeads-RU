@@ -21,6 +21,7 @@ function alert(v) {
 }
 function legacySample(event) {
     const value = Legacy.decode(event);
+    value.hudRaw = Legacy.hudCode(event, value);
     value.invalid = !value.lateral && !!event && event.trafficJamAssist !== undefined;
     return value;
 }

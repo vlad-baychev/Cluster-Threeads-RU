@@ -115,7 +115,8 @@ function attach(ctx, settings, retry) {
         if (ui.enabled && (force || enabled !== lastEnabled)) ui.enabled('BTN_MAP_POS', enabled);
         lastEnabled = enabled;
         const caption = withoutMap(selected, settings) ? 'Без карты' :
-            selected === 'classic' ? RU['Map centred'] : idle ? 'Ждём маршрут' :
+            selected === 'classic' ? RU['Map centred'] : idle ?
+                (retry.waitingForPhone && retry.waitingForPhone() ? 'Ждём телефон' : 'Ждём маршрут') :
             recover ? (retry ? 'Вернуть карту' : RU['Map fixed']) : menu.title;
         if (force || lastLabel !== caption) ui.text('BTN_MAP_POS', caption);
         lastLabel = caption;

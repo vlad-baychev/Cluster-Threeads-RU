@@ -797,6 +797,7 @@ function probe(ctx, note, tap, opts) {
     const wanted = opts && typeof opts.wanted === 'function' ? opts.wanted : () => true;
     const routing = () => { try { return !!(opts && opts.routing && opts.routing()); } catch (e) { return false; } };
     const want = () => { try { return !!wanted(); } catch (e) { return false; } };
+    const phoneSession = () => opts && opts.recoverPhone && opts.recoverPhone();
     const tapped = (src, field, v, askedAt) => { try { tap(src, field, v, askedAt); } catch (e) { note('tap error: ' + e); } };
     const subs = [];
     let stopped = false;
@@ -834,16 +835,29 @@ function probe(ctx, note, tap, opts) {
                     if (!was) connected = false;
                     tapped(S.name, 'available', was);
                 }
-                // Recover a missed route start/cancellation without forcing a route from a visible map.
-                // The kit reads on (re)connect. Poll only the active flag while this phone is connected.
-                if (S.name !== 'carplay' || !was || !connected || !want() || reading || !res.proxy ||
-                    typeof res.proxy.getValue !== 'function' || ++ticks % 3 !== 0) return;
-                const before = revision;
+                if (S.name !== 'carplay' || !was || !want() || reading || !res.proxy ||
+                    typeof res.proxy.getValue !== 'function') return;
+                // The initial snapshot may have been taken before the iPhone connected.
+                // Recheck the phone separately from guidance, on the same subscription.
+                const session = !connected && phoneSession();
+                if ((!connected && !session) || ++ticks % 3 !== 0) return;
+                let before = revision;
+                const current = () => !stopped && res.available && before === revision && want() &&
+                    (!session || session === phoneSession());
+                const read = async () => {
+                    if (session) {
+                        const setup = await res.proxy.getValue('entryButtonSetup', 2000);
+                        if (!current() || !((Number.isInteger(setup) && setup > 0) ||
+                            (typeof setup === 'string' && /^[1-9][0-9]*$/.test(setup)))) return;
+                        handlers.entryButtonSetup(setup);
+                        before = revision;
+                    }
+                    if (!connected || !current()) return;
+                    const value = await res.proxy.getValue('projectedGuidanceActive', 2000);
+                    if (current() && guidanceFlag(value) !== null) handlers.projectedGuidanceActive(value);
+                };
                 reading = true;
-                Promise.resolve().then(() => res.proxy.getValue('projectedGuidanceActive', 2000)).then((value) => {
-                    if (!stopped && res.available && before === revision && guidanceFlag(value) !== null)
-                        handlers.projectedGuidanceActive(value);
-                }).catch(() => {}).then(() => { reading = false; });
+                read().catch(() => {}).then(() => { reading = false; });
             }, 2000);
             if (t.unref) t.unref();
             res.timer = t;
@@ -975,7 +989,10 @@ function start(ctx, log, opts) {
         } catch (e) { note('error ' + e); }
     };
     const camera = RouteCamera.create(opts && opts.cameras, T.cameraRoute, STALE_MS);
-    const P = probe(ctx, note, tap, { wanted: opts && opts.wanted, routing: () => T.routing(), onInitial: availability, routeCamera: camera });
+    const P = probe(ctx, note, tap, {
+        wanted: opts && opts.wanted, routing: () => T.routing(), recoverPhone: opts && opts.recoverPhone,
+        onInitial: availability, routeCamera: camera
+    });
     return {
         tap: tap,
         view(mode) {

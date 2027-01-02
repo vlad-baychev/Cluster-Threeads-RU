@@ -358,7 +358,6 @@ function placeMap(th) {
     at(s.inset,445+shift,251+dy);
     at(r.speed.num,449+shift,284+dy);
     at(r.speed.labels[0],488+shift,257+dy);
-    at(r.speed.idle,422+shift,288+dy);
     const gear=wide?{x:1315,y:514,w:146,h:44}:{x:852,y:342,w:216,h:58};
     cr.set(s.gearRef,gear);
     cr.uniform(s.gearRef,'u_size',[gear.w,gear.h]);
@@ -435,7 +434,8 @@ function configure(scene,layout) {
         v.footerColor=[14/255,18/255,24/255,1];
         g.num={x:449,y:284,w:166,h:37,align:.5};
         g.box={x:449,y:257,w:166,h:64};
-        g.idle=Object.assign({},g.idle,{x:422,y:278,w:220,em:30});
+        // The F90 speed display uses the numeric layer's dashes until BMW supplies a value.
+        g.idle=null;
         g.label={x:488,y:257,w:88,h:24,align:'center',color:'#f0f3f9',text:'km/h'};
         Object.assign(v.clock,{right:709,y:662,w:126,em:31});
         Object.assign(v.temps.ext,{right:1844,y:669,w:130,em:29});

@@ -123,6 +123,31 @@ function engine(ctx) {
         const speedCam = new cameraDB.SpeedCam(ctx.signals, nav.mono);
         const limTrace = new (require('./lim_trace'))(nav.mono);
         let mapRecovery = null, syncMapButton = null;
+        // Never count an RPM packet as a fresh speed or infer standstill from P.
+        let speedEpoch = 0, nextSpeedRead = 0;
+        function resetSportSpeed() {
+            if (!theme || !theme.msport) return;
+            speedEpoch++;
+            nextSpeedRead = 0;
+            st.speedAt = -Infinity;
+        }
+        function syncSportSpeed(initial) {
+            if (!theme || !theme.msport || !st.ready || st.quarantine || car.demoActive || settings.get('demo') === 'on') return;
+            const now = nav.mono(), sample = car.speedSample;
+            const age = sample && sample === st.speedSample ? now - st.speedAt : Infinity;
+            const fresh = age >= 0 && age < 2000;
+            // An ID7 theme switch replaces the renderer, not the Vehicle2 subscription.
+            if (theme.id8 === 'f90' && initial && fresh) theme.setValues(sample.value, null, true, false);
+            if (theme.id8 === 'f90' && !fresh && theme.shown.speed !== '--') theme.setValues(null, null, true, false);
+            if ((fresh && age < 1000) || now < nextSpeedRead) return;
+            nextSpeedRead = now + 1000;
+            const current = theme, epoch = speedEpoch;
+            car.refreshSpeed(() => {
+                const elapsed = nav.mono() - now;
+                return theme === current && epoch === speedEpoch && st.ready && !st.quarantine &&
+                    elapsed >= 0 && elapsed <= 800 && settings.get('demo') !== 'on';
+            });
+        }
         const stoppedSport = () => {
             const age = nav.mono() - st.speedAt;
             return !!(theme && theme.msport && st.ready && !st.quarantine && !car.demoActive &&
@@ -169,7 +194,7 @@ function engine(ctx) {
                     theme.setValues(d.speed, sample ? sample.value : null, !!sample && !newRpm, !!newRpm && !newSpeed);
                 } else theme.setValues(d.speed, d.rpm, false, !!newRpm && !newSpeed);
             }
-        }, resetDrivetrain);
+        }, () => { resetSportSpeed(); resetDrivetrain(); });
 
         // guidance: the turn (nav.js) and the destination; street names never reach the log
         // 0.8.17: phone connected to CarPlay (CarPlayManager.entryButtonSetup: 15 connected, 0 not).
@@ -269,8 +294,12 @@ function engine(ctx) {
             projected: () => directions.projectedAvailable(),
             sample: () => NavReport.capture(st, theme, directions.health(), directions.routing(), carplayOn, settings.get('demo') === 'on') });
         const directions = nav.start(ctx, log, { wanted: () => st.on || hudOn(), cameras: camerasOn,
+            recoverPhone: () => theme && theme.id8 === 'f90' && theme.f90Navigation !== 'original' &&
+                st.ready && !st.quarantine && !car.demoActive && settings.get('demo') !== 'on' && theme,
             onMetric: (code) => reports.metric(code), onField: (src, name, v) => {
-            if (src === 'carplay' && name === 'entryButtonSetup') {
+            if (src === 'carplay' && name === 'available' && v === false && carplayOn === true) {
+                carplayOn = false;
+            } else if (src === 'carplay' && name === 'entryButtonSetup') {
                 const on = Number(v) > 0;
                 if (on === carplayOn) return;
                 carplayOn = on;
@@ -773,7 +802,7 @@ function engine(ctx) {
                 cr = null; theme = null;
                 return;
             }
-            // In F90 Auto, recovery is suspended whenever the route releases the host.
+            // In F90 Auto, suspend recovery while the map host is released.
             mapRecovery = MapControls.recoverable(selected, settings) ? new MapRecovery(theme, nav.mono, fs) : null;
             st.on = true; st.err = ''; st.map = ''; st.quarantine = '';
             st.conflict = st.hasDistance = st.hasEta = st.hasLanes = st.hasDestination = false;
@@ -789,8 +818,8 @@ function engine(ctx) {
                 cr.on('disconnected', clear);
                 theme.on('quarantine', clear);
             }
-            cr.on('ready', () => { st.ready = true; st.texts = !!cr.texts; st.cuts = !!cr.cuts; log.info('cluster-render: connected (text ' + st.texts + ', cutout ' + st.cuts + ')'); render(); });
-            cr.on('disconnected', () => { states.reset(); stopIndicators(); limits.hide(); reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
+            cr.on('ready', () => { st.ready = true; nextSpeedRead = 0; if (theme.id8 === 'f90') syncSportSpeed(true); st.texts = !!cr.texts; st.cuts = !!cr.cuts; log.info('cluster-render: connected (text ' + st.texts + ', cutout ' + st.cuts + ')'); render(); });
+            cr.on('disconnected', () => { resetSportSpeed(); states.reset(); stopIndicators(); limits.hide(); reports.metric('disconnected'); st.ready = false; st.map = ''; log.warn('cluster-render: connection closed'); render(); });
             cr.on('refused', (op, ref, reason) => {
                 reports.metric('renderRefused');
                 log.warn('cluster-render refused ' + op + ' (' + ref + '): ' + reason);
@@ -803,7 +832,7 @@ function engine(ctx) {
                 log.info('map window: ' + (open ? 'open' : 'closed'));
                 render();
             });
-            theme.on('quarantine', (r) => { states.reset(); stopIndicators(); limits.hide(); st.quarantine = r; render(); });
+            theme.on('quarantine', (r) => { if (r) resetSportSpeed(); states.reset(); stopIndicators(); limits.hide(); st.quarantine = r; if (!r && theme.id8 === 'f90') syncSportSpeed(true); render(); });
             cr.connect();
             let n = 0;
             timer = setInterval(() => {
@@ -848,6 +877,7 @@ function engine(ctx) {
                     if (!car.rpmSample || !(age >= 0 && age < 2000)) theme.clearRpm();
                 }
                 theme.setReady(phoneKeeps ? true : drive === false && !leaving ? true : drive);
+                if (theme.id8 === 'f90') syncSportSpeed(false);
                 theme.tick();
                 if (mapRecovery) mapRecovery.tick(!car.demoActive && settings.get('demo') !== 'on');
                 updateRoadAlerts();
@@ -855,9 +885,12 @@ function engine(ctx) {
                 if (n % 8 === 0) coverTick();
                 if (++n % 2) return;     // the card: twice per second
                 const v = directions.view('route');
-                // A route can continue for kilometres between turns. Do not
-                // depend on the turn card, text support or an available ETA.
-                if (f90Navigation === 'auto') theme.setRouting(!!directions.routing() && !v.mismatch);
+                // Request the map on a confirmed CarPlay connection even if Yandex
+                // has no active route. Never infer a route, ETA or turn from this.
+                if (f90Navigation === 'auto') {
+                    const phoneMap = carplayOn === true && !aaOn && !st.aa;
+                    theme.setRouting(!v.mismatch && (phoneMap || !!directions.routing()));
+                }
                 const fresh = destination.current(v);
                 const drawable = st.ready && st.texts && !st.quarantine;
                 const card = theme.setTurn(drawable ? v.show : null, drawable ? fresh : null);
@@ -916,7 +949,7 @@ function engine(ctx) {
         }
         let lastKey = themeKey();
         settings.onChange((key) => {
-            if (key === 'demo') resetDrivetrain();
+            if (key === 'demo') { resetSportSpeed(); resetDrivetrain(); }
             if (key === 'demo' || key === 'units' || key === 'clusterStyle' || key === 'msportBar') {
                 limCheck.clear();
                 limTrace.clear();
@@ -1041,13 +1074,19 @@ function engine(ctx) {
                 view.speed = view.speedTone = view.bars = view.target = null;
                 view.arrowLeft = view.arrowRight = null;
             }
-            if (liveSport && metric() && bar !== 'legacy') {
+            if (liveSport && metric()) {
                 const primary = recent && cockpit.value;
-                const allow = bar === 'dass' || !primary || !cockpit.hasLdm ||
-                    (primary.mode === 'LIM' && fallback && primary.state === fallback.state &&
-                        (primary.speedRaw === null || primary.speedMetric));
-                limCheck.observe(bar !== 'dass' && primary, allow && request, fallback);
-                if (allow) LimCheck.fallbackSpeed(view, fallback, picked.direct, bar, limDass,
+                const allow = bar !== 'legacy' && (bar === 'dass' || !primary || !cockpit.hasLdm ||
+                    (primary.mode === 'LIM' && fallback && primary.state === fallback.state && cockpit.compatibleUnits));
+                const snapshot = sportSources.legacy.displaySnapshot();
+                const old = snapshot && snapshot.value;
+                // The exact BMW 1 snapshot must have won arbitration. A DASS
+                // withdrawal or warning cannot revive an earlier HUD number.
+                const hud = old && old.lim && picked.lim === old.lim ? old : null;
+                limCheck.observe(bar !== 'dass' && bar !== 'legacy' && primary,
+                    allow && request, fallback, diagnose && settings.get('msportBar') !== 'dass' ? old : hud);
+                if (hud) LimCheck.hudSpeed(view, hud, settings.get('hudLimScale'), true);
+                else if (allow) LimCheck.fallbackSpeed(view, fallback, picked.direct, bar, limDass,
                     settings.get('dassLimScale'), true);
             }
             if (theme) {
@@ -1263,6 +1302,7 @@ function engine(ctx) {
             ui.onClick('BTN_TOGGLE', () => { if (consent() === 'ask') answer('on'); else if (theme) stopTheme(); else startTheme(); });
             syncMapButton = MapControls.attach(c, settings, {
                 waitingForRoute: () => !!(mapRecovery && theme && !theme.videoPanel),
+                waitingForPhone: () => st.phone !== true,
                 allowed: () => !!(mapRecovery && stoppedSport() && mapRecovery.canRetry()),
                 run: () => { mapRecovery.retry(); render(); }
             });
@@ -1271,7 +1311,12 @@ function engine(ctx) {
                 if (theme && theme.msport && !car.demoActive && settings.get('demo') !== 'on') {
                     data.music = Audio.status(theme, media.source, st.media, frontTrack, directPlayer);
                     data.channels = limTrace.lines(display, limDass, sportSources.legacy);
-                    if (data.enabled && metric() && settings.get('msportBar') !== 'legacy') data.check = limCheck.choice();
+                    if (metric() && (data.enabled || st.drive === false)) {
+                        // Other sport themes also need a fresh zero when the car has
+                        // stopped sending speed changes and the comparison is open.
+                        if (theme.id8 !== 'f90') syncSportSpeed(false);
+                        data.check = limCheck.choice();
+                    }
                 }
                 return data;
             }, {
