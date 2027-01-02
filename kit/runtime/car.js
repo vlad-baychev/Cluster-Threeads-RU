@@ -133,12 +133,34 @@ class Car {
             put('rpm', rpm, true);
         });
         if (groups.includes('temps')) add('de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', (v) => { put('coolant', sc('temp', v.temperatureEngineDrive)); put('oil', sc('temp', v.temperatureEngineOilDrive)); });
-        if (groups.includes('speed')) add('de.bmw.infotainment.vehicle.Vehicle2', 'statusCarSpeed2', (v) => {
-            const speed = v ? sc('speed', v.speedVehicleCentreOfGravity) : null;
-            // A new RPM notification also emits live.speed. It is not a new speed sample.
-            this.speedSample = Number.isFinite(speed) ? { value: speed } : null;
-            put('speed', speed, true);
-        });
+        if (groups.includes('speed')) {
+            const [iface, field] = SIGNALS.speed;
+            let revision = 0, reading = false;
+            const receive = (v) => {
+                revision++;
+                const speed = v ? sc('speed', v.speedVehicleCentreOfGravity) : null;
+                // A new RPM notification also emits live.speed. It is not a new speed sample.
+                this.speedSample = Number.isFinite(speed) ? { value: speed } : null;
+                put('speed', speed, true);
+            };
+            add(iface, field, receive);
+            // Optional one-shot snapshot on the existing subscription. Vehicles can
+            // stay silent at a constant speed. A later notification always wins.
+            this.refreshSpeed = async (current) => {
+                const sub = this.subs.find(s => s.iface === iface && s.available && !s.error);
+                if (reading || this.demoActive || !sub || !sub.proxy || !sub.proxy.getValue) return;
+                const before = revision;
+                reading = true;
+                try {
+                    const v = await sub.proxy.getValue(field, 800);
+                    const raw = v && v.speedVehicleCentreOfGravity;
+                    if (before !== revision || !sub.available || this.demoActive || !current() ||
+                        !Number.isInteger(raw) || raw < 0 || raw >= 65535) return;
+                    receive(v);
+                } catch (_) { /* unavailable: leave freshness and notifications untouched */ }
+                finally { reading = false; }
+            };
+        }
         if (groups.includes('accel')) {
             add('de.bmw.infotainment.vehicle.CDS2', 'statusLongitudinalAccelerationMassCenter', (v) => { const a = sc('accel', v.longitudinalAccelerationCentreOfGravity); put('gLong', a === null ? null : a / 9.80665, true); });
             add('de.bmw.infotainment.vehicle.CDS2', 'statusLateralAccelerationMassCenter', (v) => { const a = sc('accel', v.lateralAccelerationCentreOfGravity); put('gLat', a === null ? null : a / 9.80665); });
