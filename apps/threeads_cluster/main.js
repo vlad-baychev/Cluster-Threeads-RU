@@ -186,7 +186,7 @@ function engine(ctx) {
         // 0.22.9: the turn card / ETA: on, off, or off while Android Auto guides (it draws its own on the cluster map)
         // 0.22.11: setting "Map window": with a phone (default, as before) or always (the user: "Harta mereu"); the car not
         // ready to drive still closes it
-        const phoneFor = (p) => !MapControls.withoutMap(style()) && settings.get('mapwin') === 'always' ? true : p;
+        const phoneFor = (p) => MapControls.sharedWindow(style()) && settings.get('mapwin') === 'always' ? true : p;
         function phoneSync() { if (theme) theme.setPhone(phoneFor(st.phone)); }
         function cardSync() { const c = settings.get('card'); if (theme) theme.setCardOff(c === 'off' || (c === 'noaa' && st.aa)); }
         function guidanceStatus(v, card) {
@@ -737,6 +737,7 @@ function engine(ctx) {
         function startTheme() {
             if (theme) return;
             const selected = style();
+            const f90Navigation = selected === 'f90' ? MapControls.f90Mode(settings) : null;
             try {
                 cr = new ClusterRender(ctx.spec.id, SOCKET);
                 const opts = { log: log, units: settings.get('units') || 'metric', pressure: settings.get('pressure'),
@@ -744,6 +745,7 @@ function engine(ctx) {
                 if (MapControls.extraName(selected)) {
                     opts.msport = true;
                     opts.id8 = selected;
+                    if (f90Navigation) opts.f90Navigation = f90Navigation;
                 }
                 if (selected === 'msport') opts.msport = true;
                 if (opts.classic || opts.msport) opts.mono = nav.mono;
@@ -771,8 +773,8 @@ function engine(ctx) {
                 cr = null; theme = null;
                 return;
             }
-            // Only M Sport and ID8 Map view own the fixed video host.
-            mapRecovery = MapControls.recoverable(selected) ? new MapRecovery(theme, nav.mono, fs) : null;
+            // In F90 Auto, recovery is suspended whenever the route releases the host.
+            mapRecovery = MapControls.recoverable(selected, settings) ? new MapRecovery(theme, nav.mono, fs) : null;
             st.on = true; st.err = ''; st.map = ''; st.quarantine = '';
             st.conflict = st.hasDistance = st.hasEta = st.hasLanes = st.hasDestination = false;
             st.turnSource = 'none';
@@ -838,7 +840,7 @@ function engine(ctx) {
                 else if (!doorsKnown || doorsOpen.some((x) => x === 'FL' || x === 'FR' || x === 'RL' || x === 'RR')) leaving = true;
                 if (leaving !== st.leaving) { st.leaving = leaving; if (leaving) log.info('engine off and a door opened: map closed'); }
                 // 0.22.12: "With a phone, engine off too": a phone connected keeps the map with the engine off and a door open
-                const phoneKeeps = !MapControls.withoutMap(selected) && settings.get('mapwin') === 'phoneoff' && st.phone === true;
+                const phoneKeeps = MapControls.sharedWindow(selected) && settings.get('mapwin') === 'phoneoff' && st.phone === true;
                 // Speed events continue to carry old RPM after a lost or invalid
                 // engine sample. Use the same freshness limit as the RPM digits.
                 if ((theme.classic || theme.msport) && !car.demoActive) {
@@ -853,6 +855,9 @@ function engine(ctx) {
                 if (n % 8 === 0) coverTick();
                 if (++n % 2) return;     // the card: twice per second
                 const v = directions.view('route');
+                // A route can continue for kilometres between turns. Do not
+                // depend on the turn card, text support or an available ETA.
+                if (f90Navigation === 'auto') theme.setRouting(!!directions.routing() && !v.mismatch);
                 const fresh = destination.current(v);
                 const drawable = st.ready && st.texts && !st.quarantine;
                 const card = theme.setTurn(drawable ? v.show : null, drawable ? fresh : null);
@@ -905,6 +910,7 @@ function engine(ctx) {
         function themeKey() {
             const selected = style();
             const keys = [settings.get('units'), settings.get('pressure'), lang(), selected];
+            if (selected === 'f90') keys.push(MapControls.f90Mode(settings));
             if (selected === 'threeads') keys.push(settings.get('mapsize'), settings.get('turnPosition'));
             return keys.join('|');
         }
@@ -1194,7 +1200,7 @@ function engine(ctx) {
                 tr('connected') + (st.texts ? '' : tr(', NO text (card hidden)')) + (st.cuts ? '' : tr(', NO cutout')) : tr('connecting...'),
             !sock ? bad : st.on && st.ready && st.texts && st.cuts ? ok : warn);
             if (syncMapButton) syncMapButton();
-            if (MapControls.withoutMap(selected)) {
+            if (MapControls.withoutMap(selected, settings)) {
                 line(cv, t, 195, tr('Map'), lang() === 'ru' ? 'Тема без карты' : tr('off'));
             } else if (mapRecovery && lang() === 'ru' && !car.demoActive && settings.get('demo') !== 'on') {
                 const state = mapRecovery.status(!ui.isVisible || ui.isVisible('MAIN'));
@@ -1256,6 +1262,7 @@ function engine(ctx) {
             screen = c; ui = c.ui;
             ui.onClick('BTN_TOGGLE', () => { if (consent() === 'ask') answer('on'); else if (theme) stopTheme(); else startTheme(); });
             syncMapButton = MapControls.attach(c, settings, {
+                waitingForRoute: () => !!(mapRecovery && theme && !theme.videoPanel),
                 allowed: () => !!(mapRecovery && stoppedSport() && mapRecovery.canRetry()),
                 run: () => { mapRecovery.retry(); render(); }
             });

@@ -293,7 +293,7 @@ function cameraText(event, ru) {
 // the edge so that both the current position and the turn remain visible.
 function roadBox(th) {
     if (th.classic) return {x:790,y:439,w:340,h:62,row:true};
-    if (th.id8 === 'f90') return {x:768,y:466,w:384,h:70,row:true};
+    if (th.id8 === 'f90') return {x:th.open?1138:768,y:th.open?590:466,w:384,h:70,row:true};
     if (th.id8 === 'id8map') return {x:600,y:420,w:212,h:162};
     if (th.id8) return {x:744,y:474,w:432,h:78,row:true};
     return th.msport ? {x:94,y:403,w:212,h:162} : {x:105,y:479,w:212,h:162};

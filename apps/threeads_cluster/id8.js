@@ -139,7 +139,7 @@ function trackLayer(th) {
     const f=th._fonts();
     if(!f) return 0;
     const h=th.fonts.small.px(29);
-    return th.cr.text({target:'panel',klass:'overlay',z:2,x:track.x,y:track.y,w:478,h,
+    return th.cr.text({target:'panel',klass:'overlay',z:2,x:th.scene.track.x,y:th.scene.track.y,w:478,h,
         font:f.small,size:h,color:[.86,.89,.95,1],align:'left',max:48,visible:false,text:''});
 }
 function update(th,key,n) {
@@ -267,10 +267,10 @@ function build(th) {
         s.local=true;
         if(s.anim){M.stopRpm(th);s.moving=true;M.rpmStep(th);}
     });
-    const font=decode(art.gear);
+    const font=decode(f?f.atlases.gear:art.gear);
     const asset=cr.asset({target:'panel',format:'r8',w:font.w,h:font.h,sampling:'bilinear'});
     cr.pixels(asset,null,font.d);
-    const x=f?852:1375,y=f?318:286,w=216,h=72;
+    const x=f?852:1375,y=f?342:286,w=216,h=f?58:72;
     s.gearRef=cr.effect({target:'panel',klass:'overlay',z:2,x,y,w,h,fs:S.DIGITS_FS});
     s.gearAspect=font.aspect;
     cr.bind(s.gearRef,'u_font',asset);
@@ -290,7 +290,7 @@ function create(style) {
     const sign={x:1347,y:147,w:76,h:76};
     const scene=Object.assign({},M,{
         track,trackLayer,footer,values,build,update,trip,power,
-        digitAtlas:()=>decode(art.speed),
+        digitAtlas:()=>decode(f?f.atlases.speed:art.speed),
         layout:base=>layout(base,style),
         sign,assist:{x:343,y:48,w:152,h:47},limits:{bmw:{x:650,y:630},camera:{x:1434,y:147}},
         boxes:{cruise:[501,48,222,47],next:[1520,137,66,100],side:[862,590,196,36],

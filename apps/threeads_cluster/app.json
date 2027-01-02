@@ -2,7 +2,7 @@
   "id": "threeads_cluster",
   "title": "Приборка Threeads",
   "description": "Семь тем для ID7. Threeads, «Классика», M Sport, ID8 Road, ID8 Sport Display, ID8 Map view и F90. Поддержка ассистентов BMW, Auto Hold и диагностики. Для карты нужны Maps on cluster, waze-on-cluster от 0.14.5 и cluster-render от 0.8.19.",
-  "version": "0.22.40",
+  "version": "0.22.41",
   "vendor": "custom",
   "loggingId": "OATC",
   "iconGlyph": "MAP",
@@ -342,6 +342,18 @@
         ["id8sport", "ID8 Sport Display"],
         ["id8map", "ID8 Map view"],
         ["f90", "F90"]
+      ]
+    },
+    {
+      "key": "f90Navigation",
+      "label": "F90 navigation",
+      "when": { "clusterStyle": "f90" },
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        ["original", "Original layout"],
+        ["map", "Guidance"],
+        ["auto", "Auto"]
       ]
     },
     {

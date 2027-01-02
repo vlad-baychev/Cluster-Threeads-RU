@@ -87,7 +87,7 @@ function over(cv, x, y, p) {
 function drawEffect(cv, l, cr) {
     const o = l.opts, u = l.uniforms;
     let fn;
-    if (o.fs === S.BG_FS) fn = S.js.bg(u);
+    if (o.fs === S.BG_FS || o.fs === S.BG_FOOTER_FS) fn = S.js.bg(u);
     else if (o.fs === S.CHIP_FS) fn = S.js.chip(u);
     else if (o.fs === S.ARROW_FS) fn = S.js.arrow(u);
     else if (o.fs === S.LANES_FS) fn = S.js.lanes(u);
@@ -113,11 +113,12 @@ function drawImage(cv, l) {
     if (!px) return;
     const iw = o.iw || o.w, ih = o.ih || o.h, op = o.opacity == null ? 1 : o.opacity;
     if (op <= 0) return;
-    if (o.sampling === 'bilinear' && iw*4===o.w && ih*4===o.h) {
-        // Quarter-resolution F90 sky. Sample at the same texel centres as the GPU.
+    if (o.sampling === 'bilinear' && ((iw*8===o.w && ih*8===o.h) ||
+        (iw*4===o.w && ih*4===o.h) || (iw===630 && ih===584 && o.w===567 && o.h===526))) {
+        // Resized F90 sky and wide dials. Sample at the same texel centres as the GPU.
         const rgba=[0,0,0,0];
         for(let y=0;y<o.h;y++) for(let x=0;x<o.w;x++){
-            const u=Math.max(0,(x+.5)/4-.5),v=Math.max(0,(y+.5)/4-.5);
+            const u=Math.max(0,(x+.5)*iw/o.w-.5),v=Math.max(0,(y+.5)*ih/o.h-.5);
             const sx=Math.floor(u),sy=Math.floor(v),fx=u-sx,fy=v-sy;
             const i=4*(sx+sy*iw),dx=sx+1<iw?4:0,dy=sy+1<ih?4*iw:0;
             for(let k=0;k<4;k++) rgba[k]=((1-fy)*((1-fx)*px[i+k]+fx*px[i+k+dx])+

@@ -79,6 +79,7 @@ class MapRecovery {
         const t = this.t, cr = t.cr, now = this.now();
         if (t.quarantine || cr.quarantine) return 'Остановлено службой';
         if (!cr.ready) return 'Ожидание подключения';
+        if (t.videoPanel === false) return 'Авто · ожидание маршрута';
         if (!cr.hostLayers) return 'Нет поддержки окна карты';
         if (this.disabled.panel || this.disabled.map) return 'Вывод карты отключён';
         if (t.phone === false) return 'Ожидание телефона';
@@ -109,7 +110,7 @@ class MapRecovery {
 
     eligible() {
         const t = this.t, cr = t.cr;
-        return t.msport && cr.ready && cr.hostLayers && !t.quarantine && !cr.quarantine &&
+        return t.msport && t.videoPanel !== false && cr.ready && cr.hostLayers && !t.quarantine && !cr.quarantine &&
             !this.disabled.map && !this.disabled.panel && t.backingShown && !this.waiting() &&
             !t.bcCentered && !t.carSt && t.ready !== false && t.phone !== false;
     }
@@ -141,6 +142,14 @@ class MapRecovery {
     // host belongs to the service queue and must not be reasserted.
     tick(enabled) {
         const t = this.t, now = this.now();
+        // Auto mode releases the host while there is no route. A delayed
+        // manual retry from the previous route must not reclaim it.
+        if (t.videoPanel === false) {
+            this.reopen = false;
+            this.tries = 0;
+            this.due = null;
+            return;
+        }
         if (!enabled || !this.eligible() || t.open || t.hosting) {
             this.due = null;
             return;

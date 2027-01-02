@@ -7,8 +7,19 @@ const SIZES = ['balanced', 'compact', 'classic', 'native', 'full', 'frame'];
 const EXTRA = new Map([['id8road', 'ID8 Road'], ['id8sport', 'ID8 Sport Display'], ['id8map', 'ID8 Map view'], ['f90', 'F90']]);
 
 function extraName(id) { return EXTRA.get(id); }
-function withoutMap(id) { return EXTRA.has(id) && id !== 'id8map'; }
-function recoverable(id) { return id === 'msport' || id === 'id8map'; }
+// F90 has a dedicated selector. The other layouts keep their shared mapwin
+// preference, including any setting saved before switching to F90.
+function f90Mode(settings) {
+    const mode = settings.get('f90Navigation');
+    return mode === 'original' || mode === 'map' ? mode : 'auto';
+}
+function withoutMap(id, settings) {
+    return id === 'f90' ? f90Mode(settings) === 'original' : EXTRA.has(id) && id !== 'id8map';
+}
+function sharedWindow(id) { return id !== 'f90' && !withoutMap(id); }
+function recoverable(id, settings) {
+    return id === 'msport' || id === 'id8map' || (id === 'f90' && !withoutMap(id, settings));
+}
 
 function isPositionKey(key) {
     return SIZES.some((size) => L.mapPositionKey(size) === key);
@@ -93,42 +104,45 @@ function attach(ctx, settings, retry) {
         ui.text('MAP_POS_TITLE', menu.title + '    X ' + p.x + '    Y ' + p.y + '    ' + label(commands.step));
         ui.text(commands.step.id, label(commands.step));
     }
-    let lastEnabled;
-    function syncButton() {
+    let lastEnabled, lastLabel;
+    const waitingForRoute = selected => selected === 'f90' && f90Mode(settings) === 'auto' &&
+        retry && retry.waitingForRoute && retry.waitingForRoute();
+    function syncButton(force) {
         const selected = style(settings);
-        const enabled = selected === 'threeads' || !!(recoverable(selected) && retry && retry.allowed());
-        if (ui.enabled && enabled !== lastEnabled) ui.enabled('BTN_MAP_POS', enabled);
+        const recover = recoverable(selected, settings);
+        const idle = waitingForRoute(selected);
+        const enabled = selected === 'threeads' || !!(recover && retry && !idle && retry.allowed());
+        if (ui.enabled && (force || enabled !== lastEnabled)) ui.enabled('BTN_MAP_POS', enabled);
         lastEnabled = enabled;
-    }
-    function syncStyle() {
-        const selected = style(settings);
-        syncButton();
-        ui.text('BTN_MAP_POS', withoutMap(selected) ? 'Без карты' :
-            selected === 'classic' ? RU['Map centred'] :
-            recoverable(selected) ? (retry ? 'Вернуть карту' : RU['Map fixed']) : menu.title);
+        const caption = withoutMap(selected, settings) ? 'Без карты' :
+            selected === 'classic' ? RU['Map centred'] : idle ? 'Ждём маршрут' :
+            recover ? (retry ? 'Вернуть карту' : RU['Map fixed']) : menu.title;
+        if (force || lastLabel !== caption) ui.text('BTN_MAP_POS', caption);
+        lastLabel = caption;
     }
     Object.keys(commands).forEach((key) => {
         ui.onClick(commands[key].id, () => { run(key); refresh(); });
     });
     ui.onClick('BTN_MAP_POS', () => {
-        if (recoverable(style(settings)) && retry) {
+        const selected = style(settings);
+        if (recoverable(selected, settings) && retry) {
             // Validate again on click even if the last UI update enabled it.
-            if (retry.allowed()) retry.run();
+            if (!waitingForRoute(selected) && retry.allowed()) retry.run();
             syncButton();
             return;
         }
-        if (style(settings) !== 'threeads') return;
+        if (selected !== 'threeads') return;
         if (ctx.sheet && ctx.sheet(positionSheet(menu, commands, position, sizeText, label, run))) return;
         refresh();
         return ui.open('MAP_POS');
     });
     ui.onVisible((name, on) => {
         if (name === 'MAP_POS' && on) refresh();
-        if (name === 'MAIN' && on) syncStyle();
+        if (name === 'MAIN' && on) syncButton(true);
     });
-    if (settings.onChange) settings.onChange((key) => { if (key === 'clusterStyle') syncStyle(); });
-    syncStyle();
+    if (settings.onChange) settings.onChange((key) => { if (key === 'clusterStyle' || key === 'f90Navigation') syncButton(true); });
+    syncButton(true);
     return syncButton;
 }
 
-module.exports = { attach, isPositionKey, style, extraName, withoutMap, recoverable };
+module.exports = { attach, isPositionKey, style, extraName, f90Mode, withoutMap, sharedWindow, recoverable };

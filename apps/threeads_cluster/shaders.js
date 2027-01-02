@@ -26,7 +26,11 @@ varying vec2 v_uv;
  */
 // The divider crosses x > 1024. Keep subpixel precision there whenever the GPU supports it.
 // Strip indentation only on the wire to stay within the 4096-byte shader limit.
-const BG_FS = `#version 100
+function backgroundSource(withFooter) {
+    // Keep the original program for layouts which do not tint the bottom row.
+    const tint = withFooter ? 'uniform vec4 u_footer;\n' : '';
+    const strip = withFooter ? 'if (p.y >= u_hole2.y) { gl_FragColor = u_footer; return; }\n' : '';
+    return `#version 100
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
@@ -41,7 +45,7 @@ uniform float u_holer;
 uniform vec4 u_slant;
 uniform vec4 u_rev;
 uniform vec4 u_hole2;
-uniform vec4 u_opt;
+${tint}uniform vec4 u_opt;
 uniform vec2 u_gap;
 float rr(vec2 p, vec4 r, float rad) {
     vec2 c = r.xy + r.zw * 0.5;
@@ -55,7 +59,7 @@ void main() {
         p.y >= u_hole2.y && p.y < u_hole2.y + u_hole2.w) {
         gl_FragColor = vec4(0.0); return;
     }
-    float d = rr(p, u_rect, u_shape.x);
+    ${strip}float d = rr(p, u_rect, u_shape.x);
     float inside = clamp(0.5 - d, 0.0, 1.0);
     float noL = step(u_rect.x, 0.5) * max(step(0.5, u_slant.w), u_opt.y);
     float ex = min(mix(p.x - u_rect.x, 10000.0, noL), u_rect.x + u_rect.z - p.x);
@@ -124,6 +128,9 @@ void main() {
     }
     gl_FragColor = vec4(col, a);
 }`.replace(/^ +/gm, '');
+}
+const BG_FS = backgroundSource(false);
+const BG_FOOTER_FS = backgroundSource(true);
 
 /* u_slant (B5): the map's slanted edge: x = x of the line at y 0, y = dx/dy (signed tangent of the angle from vertical),
  * z = width of one M stripe (px, perpendicular; 0 = no stripes), w = 1 on. Right of the line: opaque black;
@@ -356,6 +363,8 @@ function rr(px, py, cx, cy, hw, hh, rad) {
 const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 
 function bg(u) {
+    // Opt-in footer tint, only outside the stock mode and gear cutout.
+    const footer = u.u_footer;
     const gap = u.u_gap || [0, 0];
     const R = u.u_rect, S = u.u_shape, H = u.u_hole || [0, 0, 0, 0], HR = u.u_holer ? u.u_holer[0] : 0, K = u.u_slant || [0, 0, 0, 0], RV = u.u_rev || [0, 0, 0, 0], H2 = u.u_hole2 || [0, 0, 0, 0], OP = u.u_opt || [0, 0, 0, 0];
     const M3 = [[0.16, 0.62, 0.86], [0.14, 0.22, 0.56], [0.89, 0.15, 0.11]];
@@ -370,6 +379,7 @@ function bg(u) {
     return (px, py) => {
         if (py >= S[2]) return [0, 0, 0, 0];
         if (px >= H2[0] && px < H2[0] + H2[2] && py >= H2[1] && py < H2[1] + H2[3]) return [0, 0, 0, 0];
+        if (footer && py >= H2[1]) return footer;
         const d = rr(px, py, R[0] + R[2] / 2, R[1] + R[3] / 2, R[2] / 2, R[3] / 2, S[0]);
         const inside = clamp(0.5 - d, 0, 1);
         const noL = R[0] <= 0.5 && (K[3] > 0.5 || OP[1] > 0.5);
@@ -568,4 +578,4 @@ function encode(s) {
     return { text: out, len: str.length };
 }
 
-module.exports = { BG_FS, CHIP_FS, SHADE_FS, BAR_FS, DIGITS_FS, ARROW_FS, LANES_FS, CHARS, encode, js: { bg, chip, shade, bar, digits, arrow, lanes } };
+module.exports = { BG_FS, BG_FOOTER_FS, CHIP_FS, SHADE_FS, BAR_FS, DIGITS_FS, ARROW_FS, LANES_FS, CHARS, encode, js: { bg, chip, shade, bar, digits, arrow, lanes } };

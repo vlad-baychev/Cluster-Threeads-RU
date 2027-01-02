@@ -81,7 +81,8 @@ class Theme extends EventEmitter {
         // The fixed-window themes share the original host and signal lifecycle.
         this.id8 = ['id8road','id8sport','id8map','f90'].includes(o.id8) ? o.id8 : null;
         this.msport = !!this.id8 || o.msport === true;
-        this.videoPanel = !this.id8 || this.id8 === 'id8map';
+        this.f90Navigation = this.id8 === 'f90' ? o.f90Navigation : null;
+        this.videoPanel = !this.id8 || this.id8 === 'id8map' || this.f90Navigation === 'map';
         this.classic = !this.msport && o.classic === true;
         this.fixed = this.classic || this.msport;
         this.reserveRoad = !this.fixed && !!o.reserveRoad;
@@ -127,9 +128,9 @@ class Theme extends EventEmitter {
         cr.pixels(font, null, Buffer.from(atlas.d.buffer, atlas.d.byteOffset, atlas.d.length));
         this.refs.font = font;
 
-        const bg = cr.effect({ target: 'panel', klass: 'content', z: 0, x: 0, y: 0, w: L.PANEL.w, h: L.PANEL.h, fs: S.BG_FS });
+        const bg = cr.effect({ target: 'panel', klass: 'content', z: 0, x: 0, y: 0, w: L.PANEL.w, h: L.PANEL.h, fs: v.footerColor ? S.BG_FOOTER_FS : S.BG_FS });
         cr.uniform(bg, 'u_size', [L.PANEL.w, L.PANEL.h]);
-        cr.uniform(bg, 'u_rect', this.videoPanel ? [m.x, m.y, m.w, m.h] : [-100, -100, 4, 4]);
+        cr.uniform(bg, 'u_rect', this.videoPanel || this.f90Navigation === 'auto' ? [m.x, m.y, m.w, m.h] : [-100, -100, 4, 4]);
         // The shader's options for the earlier layouts stay off.
         // u_hole / u_holer = a round window onto the BMW trip computer, u_rev = rpm on the M edge, u_opt = black outline
         cr.uniform(bg, 'u_hole', [0, 0, 0, 0]);
@@ -140,6 +141,7 @@ class Theme extends EventEmitter {
         // Preserve the full stock mode/gear area, including its corners.
         const f = v.free;
         cr.uniform(bg, 'u_hole2', [f.x, f.y, f.w, f.h]);
+        if (v.footerColor) cr.uniform(bg, 'u_footer', v.footerColor);
         this._mapOptions(bg, false);
         // Extra protection on renderers with functioning panel cutouts.
         cr.cutout('panel', { x: f.x, y: f.y, w: f.w, h: f.h }, 2);
@@ -1589,6 +1591,18 @@ class Theme extends EventEmitter {
         this._mapOptions(this.refs.bg, !!this.etaShade);
         this.tick();
         if (!this.cr.host('panel', this.mapHost)) { this.placement = null; this.tick(); }
+    }
+
+    // Routing comes from the session, independent of individual manoeuvres,
+    // a temporarily hidden instruction, BC pages and gaps between ETA updates.
+    setRouting(active) {
+        if (this.f90Navigation !== 'auto' || this.videoPanel === !!active) return;
+        this.videoPanel = !!active;
+        this.placement = null;
+        this.hosting = null;
+        this.tick();
+        if (this.videoPanel) this.cr.host('panel', this.mapHost);
+        else this.cr.unhost('map');
     }
 
     _onHost(target, ev) {
