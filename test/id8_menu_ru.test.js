@@ -32,6 +32,7 @@ for (const [id, label] of styles) {
     assert.strictEqual(shown('msportCameras'), true);
     assert.strictEqual(shown('msportBar'), id === 'msport' || extra);
     assert.strictEqual(shown('dassLimScale'), shown('msportBar'));
+    assert.strictEqual(shown('hudLimScale'), shown('msportBar'));
 }
 for (const invalid of [undefined, 'id8', 'toString', '__proto__', ['id8map']]) {
     settings.set('clusterStyle', invalid);
@@ -39,6 +40,10 @@ for (const invalid of [undefined, 'id8', 'toString', '__proto__', ['id8map']]) {
 }
 console.log('ok seven theme choices, default and unknown style fallback, map and assistance settings');
 
+const hud = item('hudLimScale');
+assert.strictEqual(hud.default, 'off');
+assert.strictEqual(ru[hud.label], 'Скорость LIM от BMW 1');
+assert.deepStrictEqual(hud.options,item('setSpeedScale').options);
 const nav = item('f90Navigation');
 assert.strictEqual(nav.type, 'choice');
 assert.strictEqual(ru[nav.label], 'Навигация F90');

@@ -81,3 +81,104 @@ assert(!replace({...active},'bmw',true,'whole0'));
 now += 2001;
 assert(!replace({...active}));
 console.log('ok a fresh calibrated DASS LIM can fill a matching empty badge and cannot override warnings or other modes');
+
+const Drive = require('../apps/threeads_cluster/drive');
+const Legacy = require('../apps/threeads_cluster/legacy_assist');
+const { hudSpeed } = require('../apps/threeads_cluster/lim_check');
+
+values.msportBar = 'legacy';
+values.hudLimScale = 'off';
+c.clear();
+function hudFrame(raw, patch) {
+    const event = Object.assign({ ldmSym: 7, ldmSymColor: 1, statusLimiter: 1, cruiseCtrlSpeedHUD: raw,
+        activeCruiseControl: { symbolACC: 0, barsColorACC: 0, accBarsHUD: 0 }, hilDescentControlEnable: 0 }, patch);
+    const v = Legacy.decode(event);
+    v.hudRaw = Legacy.hudCode(event, v);
+    return v;
+}
+const oldFrame = hudFrame(700);
+const byHud = (hud, target = {...active}, metric = true) => hudSpeed(target, hud, values.hudLimScale, metric);
+const capture = hud => c.observe(null, null, null, hud);
+capture(oldFrame);
+assert(!c.choice().ready && !byHud(oldFrame));
+for (const patch of [{ statusLimiter: 0 }, { ldmSym: 10 }, { ldmSymColor: 2 },
+    { hilDescentControlEnable: 1 }, { hilDescentControlEnable: undefined },
+    { activeCruiseControl: undefined }, { activeCruiseControl: {symbolACC:0,barsColorACC:0,accBarsHUD:1} },
+    { activeCruiseControl:{symbolACC:1,barsColorACC:0,accBarsHUD:0} }]) {
+    const invalid = hudFrame(800, patch);
+    assert.strictEqual(invalid.hudRaw, null);
+    capture(invalid);
+    assert(!c.choice().ready);
+}
+now += 5000;
+capture(hudFrame(800));
+const offer = c.choice();
+assert(offer.ready && offer.label === 'LIM BMW 1 · 70 и 80');
+parked = false;
+assert(!offer.confirm());
+parked = true;
+assert(offer.confirm());
+assert.strictEqual(values.hudLimScale,'tenths');
+assert.strictEqual(values.dassLimScale,'whole1');
+const fresh = {...active};
+assert(byHud(hudFrame(700), fresh));
+assert.deepStrictEqual([fresh.speed,fresh.speedSource],[70,'hud']);
+for (const n of [null, 0, 29, 70, 705, '700', 4095, 65535]) assert(!byHud(hudFrame(n)));
+for (const target of [{}, fresh, {mode:'ACC',state:'active'}, {mode:'LIM',state:'warning'},
+    {mode:'LIM',state:'standby'}]) assert(!byHud(hudFrame(800),target));
+assert(!byHud(oldFrame, {...active}, false));
+assert(!byHud(null));
+console.log('ok BMW 1 HUD requires two verified LIM settings, complete active status and an independent scale');
+
+c.clear();
+capture(hudFrame(70));
+for (let i=0; i<16; i++) {
+    now += 60000;
+    capture(hudFrame(70));
+}
+assert(!c.choice().ready);
+capture(hudFrame(80));
+assert(c.choice().ready);
+assert.strictEqual(values.hudLimScale,'tenths');
+assert(c.choice().confirm());
+assert.strictEqual(values.hudLimScale,'whole');
+assert(byHud(hudFrame(70)));
+c.clear();
+capture(hudFrame(700));
+now += 900001;
+capture(hudFrame(800));
+assert(!c.choice().ready);
+console.log('ok fresh repeated settings survive long steady drives but expired pairs cannot calibrate BMW 1');
+
+values.msportBar = 'bmw';
+c.clear();
+observe(700,0); observe(800,0);
+const recheck = c.choice();
+assert(recheck.ready && recheck.label.includes('DASS'));
+assert.strictEqual(values.dassLimScale,'whole1');
+values.msportBar = 'dass';
+assert(!recheck.confirm());
+assert(c.choice().confirm());
+assert.strictEqual(values.dassLimScale,'tenths0');
+values.msportBar = 'bmw';
+feed(70); feed(80);
+const primary = c.choice();
+assert(primary.ready && primary.label.includes('BMW 2'));
+values.setSpeedScale = 'off';
+assert(!primary.confirm());
+assert(c.choice().confirm());
+assert.strictEqual(feed(70).speed,70);
+console.log('ok changed DASS flag and BMW 2 scale require a new parked comparison, outdated buttons fail');
+
+const km = {speed:{unitFirstSpeed:'KMH'}};
+assert(Drive.compatibleUnits(km));
+assert(Drive.compatibleUnits({...km,assistData:{ldmAssistUnit:0}}));
+assert(Drive.compatibleUnits({}));
+for (const assistData of [[],null,1,{ldmAssistUnit:'MPH'},{ldmAssistUnit:2},{ldmAssistUnit:'?'}])
+    assert(!Drive.compatibleUnits({...km,assistData}));
+for (const speed of [false,null,[],{unitFirstSpeed:2},{unitFirstSpeed:3}])
+    assert(!Drive.compatibleUnits({speed}));
+cockpit.read({...km,ldmIconId:1,ldmIconState:2,ldmSetSpeed:{ldmSetSpeedValue:70,ldmSetSpeedColour:1}});
+assert(!cockpit.value.speedMetric && cockpit.compatibleUnits);
+assert.strictEqual(cockpit.view(true,'whole').speed,null);
+console.log('ok missing BMW 2 units do not authorise its own speed or block independent metric DASS');
